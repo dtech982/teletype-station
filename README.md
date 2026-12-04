@@ -4,7 +4,10 @@ Interactive menu software and maintenance diagnostics for antique 5-level
 Baudot Teletype machines (Model 14, 15, 28 class, 60 WPM, 45.45 baud).
 
 A visitor picks an option on the Teletype keyboard and the machine prints the
-result: wire news, a weather report, or a telegram they compose. Everything
+result: wire news, a weather report, a telegram they compose, a game
+(hangman, or the machine guessing a number they think of), their name as a
+block-letter banner to tear off and keep, or their name in Baudot code with an
+explanation of how the machine sends it. Everything
 runs in an on-screen simulator, so the software can be developed and
 demonstrated before a machine is connected.
 
@@ -17,6 +20,10 @@ FRI DEC 4 2026 1:41 AM
   N  LATEST NEWS
   W  WEATHER REPORT
   T  SEND A TELEGRAM
+  H  HANGMAN
+  G  THE MACHINE GUESSES YOUR NUMBER
+  B  YOUR NAME IN BIG LETTERS
+  C  YOUR NAME IN TELETYPE CODE
 TYPE A LETTER, THEN CAR RET.
 SELECTION:
 ```
@@ -131,7 +138,7 @@ ttystation/
   config.py       Defaults and config.toml loading
   station.py      Visitor menu loop
   diagnostics.py  Maintenance tests and log
-  programs/       News, weather, telegram
+  programs/       News, weather, telegram, games, name banner, name in Baudot
 tests/            python -m unittest
 ```
 

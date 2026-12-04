@@ -30,7 +30,7 @@ DEFAULTS: dict = {
     },
     "station": {
         "name": "TELETYPE STATION",
-        "programs": ["news", "weather", "telegram"],
+        "programs": ["news", "weather", "telegram", "hangman", "guess", "banner", "baudot"],
         "log_dir": "logs",
     },
     "news": {
@@ -54,6 +54,26 @@ DEFAULTS: dict = {
         "user_agent": "ttystation/0.1 (set a contact email here)",
     },
     "telegram": {},
+    "hangman": {
+        "max_misses": 6,
+        "words": [],            # empty uses the built-in list
+        "idle_timeout": 300,    # seconds without an answer before the game ends
+    },
+    "guess": {
+        "low": 1,
+        "high": 100,
+        "idle_timeout": 300,
+    },
+    "banner": {
+        "max_chars": 20,        # longest name accepted
+        "feed_lines": 6,        # blank lines after, to clear the tear bar
+        "idle_timeout": 300,
+    },
+    "baudot": {
+        "max_chars": 20,
+        "feed_lines": 6,
+        "idle_timeout": 300,
+    },
 }
 
 

@@ -2,8 +2,12 @@
 
 from __future__ import annotations
 
+from .banner import BannerProgram
 from .base import Program
+from .baudotname import BaudotNameProgram
+from .hangman import HangmanProgram
 from .news import NewsProgram
+from .numberguess import NumberGuessProgram
 from .telegram import TelegramProgram
 from .weather import WeatherProgram
 
@@ -11,6 +15,10 @@ REGISTRY: dict[str, type[Program]] = {
     "news": NewsProgram,
     "weather": WeatherProgram,
     "telegram": TelegramProgram,
+    "hangman": HangmanProgram,
+    "guess": NumberGuessProgram,
+    "banner": BannerProgram,
+    "baudot": BaudotNameProgram,
 }
 
 

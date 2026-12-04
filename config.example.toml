@@ -21,7 +21,7 @@ sim_speed = 1.0         # simulator only: 1.0 is real speed, 2.0 twice as fast, 
 
 [station]
 name = "TELETYPE STATION"
-programs = ["news", "weather", "telegram"]   # menu order
+programs = ["news", "weather", "telegram", "hangman", "guess", "banner", "baudot"]   # menu order
 log_dir = "logs"
 
 [news]
@@ -46,3 +46,23 @@ longitude = -121.8863
 periods = 3
 # The weather service asks for a contact in the User-Agent.
 user_agent = "ttystation/0.1 (you@example.com)"
+
+[hangman]
+max_misses = 6
+# words = ["TELEGRAPH", "PLATEN"]   # your own list; leave out to use the built-in one
+idle_timeout = 300      # seconds without an answer before the game ends
+
+[guess]
+low = 1
+high = 100
+idle_timeout = 300
+
+[banner]
+max_chars = 20          # longest name accepted
+feed_lines = 6          # blank lines after the banner, to clear the tear bar
+idle_timeout = 300
+
+[baudot]
+max_chars = 20
+feed_lines = 6
+idle_timeout = 300
