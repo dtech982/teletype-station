@@ -8,6 +8,7 @@ import sys
 from pathlib import Path
 
 from .config import build_teletype, load_config
+from .relay_client import lan_address
 
 
 def _setup_logging(config: dict) -> None:
@@ -21,17 +22,12 @@ def _setup_logging(config: dict) -> None:
 
 
 def _start_web(config: dict, args: argparse.Namespace) -> dict:
-    """Start the photo web page in a background thread. Returns the services
-    the photo program needs, or {} if the page is off or cannot start.
+    """Set up photo printing. Returns the services the photo program needs:
+    "relay" (the hosted site, if configured) and "jobs"/"url" (this computer's
+    own page, the Wi-Fi fallback), or {} if photo printing is off.
     Messages go to stderr so they stay out of the simulated Teletype output."""
-    web = config["web"]
+    web, relay_cfg = config["web"], config["relay"]
     if args.no_web or not web["enabled"] or "photo" not in config["station"]["programs"]:
-        return {}
-    port = args.web_port or web["port"]
-    try:
-        from .webserver import start_in_thread
-    except ImportError:
-        print("[web] photo printing is off: install it with  pip install -e \".[web]\"", file=sys.stderr)
         return {}
     from .jobs import JobBoard, Limits
 
@@ -39,14 +35,44 @@ def _start_web(config: dict, args: argparse.Namespace) -> dict:
     limits = Limits(max_cols=printer["width"], max_lines=photo["max_lines"],
                     max_seconds=photo["max_minutes"] * 60, variant=printer["code"],
                     cr_fill=printer["cr_fill"])
+    services: dict = {}
+
+    use_relay = relay_cfg["enabled"] and relay_cfg["url"] and relay_cfg["token"]
+    if relay_cfg["enabled"] and not relay_cfg["token"]:
+        print("[relay] relay.token is not set in config.toml; using the local page only", file=sys.stderr)
+    if use_relay:
+        from .relay_client import RelayBoard
+        relay = RelayBoard(relay_cfg["url"], relay_cfg["token"], limits,
+                           check_timeout=relay_cfg["check_seconds"],
+                           poll_seconds=relay_cfg["poll_seconds"],
+                           offline_after=relay_cfg["offline_after"])
+        services["relay"] = relay
+        state = "reachable" if relay.healthy() else "NOT reachable now (Wi-Fi fallback will be used)"
+        print(f"[relay] {relay_cfg['url']}: {state}", file=sys.stderr)
+
+    # This computer's own page: the fallback when there is a relay
+    port = args.web_port or web["port"]
+    host = web["host"]
+    if use_relay and relay_cfg["lan_fallback"] and host == "127.0.0.1":
+        host = "0.0.0.0"  # phones on the Wi-Fi must reach it
+    try:
+        from .webserver import start_in_thread
+    except ImportError:
+        print("[web] local photo page is off: install it with  pip install -e \".[web]\"", file=sys.stderr)
+        return services
     board = JobBoard(limits)
-    if start_in_thread(board, web["host"], port) is None:
-        print(f"[web] could not start the photo page on port {port} (in use?). "
-              f"Try --web-port. Photo printing is off.", file=sys.stderr)
-        return {}
-    url = web["public_url"] or f"http://localhost:{port}"
-    print(f"[web] photo page: http://localhost:{port}", file=sys.stderr)
-    return {"jobs": board, "url": url}
+    if start_in_thread(board, host, port) is None:
+        print(f"[web] could not start the local photo page on port {port} (in use?). "
+              f"Try --web-port.", file=sys.stderr)
+        return services
+    url = web["public_url"]
+    if not url:
+        lan = lan_address() if host == "0.0.0.0" else None
+        url = f"http://{lan}:{port}" if lan else f"http://localhost:{port}"
+    print(f"[web] local photo page: http://localhost:{port}"
+          + (f"  (Wi-Fi: {url})" if "localhost" not in url else ""), file=sys.stderr)
+    services.update(jobs=board, url=url)
+    return services
 
 
 def _parser() -> argparse.ArgumentParser:

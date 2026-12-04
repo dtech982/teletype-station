@@ -80,6 +80,16 @@ DEFAULTS: dict = {
         "max_lines": 80,        # tallest picture accepted
         "max_minutes": 10,      # longest print accepted
         "feed_lines": 6,
+        "wifi_name": "",        # printed with the Wi-Fi fallback address, e.g. "MUSEUM-GUEST"
+    },
+    "relay": {
+        "enabled": True,        # used only when token is set
+        "url": "https://teletype-station.vercel.app",
+        "token": "",            # same value as STATION_TOKEN on Vercel; keep it out of git
+        "lan_fallback": True,   # with a relay, also serve the local page to the Wi-Fi
+        "check_seconds": 3,     # slower than this counts as poor internet: use Wi-Fi
+        "poll_seconds": 1.5,
+        "offline_after": 15,    # seconds without the relay while waiting before switching
     },
     "web": {
         "enabled": True,        # serve the photo page (needs pip install -e ".[web]")

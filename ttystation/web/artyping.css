@@ -789,3 +789,78 @@ input[type='range'].art-control input,
 .art-color-input {
   width: 32px; height: 24px; border: none; background: none; cursor: pointer; padding: 0;
 }
+
+/* ─────────────────────────────────────────
+   PHONES AND TOUCH (added for teletype-station)
+───────────────────────────────────────── */
+.only-touch { display: none; }
+@media (hover: none) and (pointer: coarse) {
+  .only-touch { display: inline; }
+  .only-pointer { display: none; }
+  .art-hint { display: none; }      /* cell editing needs a keyboard */
+  .art-canvas { cursor: default; }
+}
+
+/* One column: the preview goes first and stays on screen while the
+   controls scroll underneath, so every change is visible. */
+@media (max-width: 860px) {
+  /* overflow-x: hidden would make the page its own scroll box, and the
+     sticky preview would stick to that instead of the window */
+  .art-page { overflow-x: clip; }
+  .art-preview-col {
+    order: -1;
+    position: sticky;
+    top: 0;
+    z-index: 5;
+    background: var(--cream);
+    padding: 0.5rem 0;
+    gap: 0.5rem;
+  }
+  .art-canvas-wrap {
+    max-height: 42vh;
+    overflow: auto;
+  }
+  /* Fit the paper to the screen; !important beats the zoom's inline size */
+  .art-canvas {
+    max-width: 100%;
+    height: auto !important;
+  }
+}
+
+@media (max-width: 640px) {
+  .art-masthead { padding: 0.75rem 0 0.25rem; }
+  .art-title { font-size: 1.3rem; }
+  .art-subtitle { font-size: 0.8rem; }
+  .art-panel--info { display: none; }  /* zoom and measurements: not needed on a phone */
+
+  /* Readable text */
+  .art-section__label,
+  .art-control label,
+  .art-check,
+  .art-info-label,
+  .art-status { font-size: 0.72rem; }
+  .art-section__hint { font-size: 0.68rem; }
+  .art-drop__text { font-size: 0.8rem; }
+  .art-note { font-size: 0.85rem; }
+
+  /* Finger-sized targets */
+  .art-btn { font-size: 0.78rem; min-height: 44px; }
+  .art-btn--small { font-size: 0.72rem; min-height: 44px; }
+  .art-btn--size small { font-size: 0.75rem; }
+  .art-btn--align { min-width: 52px; }
+  .art-panel input[type='range'] { min-height: 36px; }
+  .art-check input[type='checkbox'] { width: 22px; height: 22px; }
+  .art-mapping-input,
+  .art-fill-char { min-height: 40px; min-width: 40px; }
+  .art-drop { padding: 1.25rem 1rem; }
+
+  /* 16px or larger stops iPhones zooming in when a field is tapped */
+  .art-panel input[type='number'],
+  .art-panel select.art-select,
+  .art-mapping-input,
+  .art-fill-char { font-size: 16px; }
+
+  .art-code-input { font-size: 2rem; width: 100%; box-sizing: border-box; text-align: center; }
+  .art-send__buttons .art-btn { flex: 1; }
+  .art-send__status { font-size: 0.85rem; }
+}
