@@ -363,6 +363,9 @@ class PhotoProgramTests(unittest.TestCase):
         self.assertIn("TEST STATION", out)
         self.assertIn(" /  /", out)
         self.assertIn("TEAR OFF", out)
+        # one ring when the photo arrives, two when it is ready to tear off
+        self.assertIn("\aPHOTO RECEIVED", out)
+        self.assertTrue(out.rstrip("\n").endswith("\a\a"))
         code = next(iter(board._tickets))
         self.assertEqual(board.status(code), "done")
 

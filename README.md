@@ -57,6 +57,23 @@ Baudot encoder the real machine uses and decodes it for the screen, so the
 screen shows exactly what the machine would print, including characters that
 were replaced or dropped.
 
+## The bell
+
+The bell rings only when a visitor should look up. Short printouts such as the
+menu never ring.
+
+| When | Rings |
+|---|---|
+| A game is won | 1 |
+| A visitor's photo arrives | 1 |
+| A photo, banner or name in code is ready to tear off | 2 |
+| The visitor must act, e.g. the photo address changed | 1 |
+| A long printout (60 s or more, e.g. news, About) ends and the machine waits | 1 |
+
+A bell that has already rung counts, so a finished photo doesn't ring again
+at the menu. Turn the bell off with `[bell] enabled = false`, or set one
+event's count to 0.
+
 ## Stopping a printout
 
 Anything long can be stopped, and the station keeps running:

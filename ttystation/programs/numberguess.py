@@ -85,7 +85,7 @@ class NumberGuessProgram(Program):
                     break
                 tty.line("PLEASE TYPE H, L OR Y.")
             if letter == "Y":
-                tty.bell()
+                tty.ring("win")
                 tty.line(f"FOUND IT IN {plural(game.guesses, 'GUESS')}. THANK YOU FOR PLAYING.")
                 return True
             if letter == "H":

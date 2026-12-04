@@ -18,6 +18,17 @@ CHAR_TIME = 7.42 / 45.45
 # so a stop takes effect within a second.
 STOP_CHUNK = 6
 
+# When the bell rings, and how many times (0 = never). See Teletype.ring.
+BELL_DEFAULTS = {
+    "enabled": True,
+    "win": 1,           # the visitor won a game
+    "received": 1,      # something arrived for the visitor, e.g. their photo
+    "done": 2,          # a keepsake finished printing: tear it off
+    "attention": 1,     # the visitor must act, or the machine waits after a long printout
+    "long_seconds": 60, # printing this long, then waiting for the visitor, rings once
+}
+BELL_GAP = 0.4          # seconds between rings, so each one is heard
+
 
 class PrintStopped(Exception):
     """Raised out of Teletype.write when a stop was requested."""
@@ -161,7 +172,8 @@ class Teletype:
     """Prints text and reads typed lines, keeping track of the carriage."""
 
     def __init__(self, link: Link, codec_factory: Callable[[], Codec], width: int = 72,
-                 cr_fill: int = 1, echo_input: bool = False, stop_on_break: bool = False):
+                 cr_fill: int = 1, echo_input: bool = False, stop_on_break: bool = False,
+                 bell: dict | None = None):
         self.link = link
         self.tx = codec_factory()
         self.rx = codec_factory()
@@ -171,6 +183,8 @@ class Teletype:
         self.stop_on_break = stop_on_break
         self.column = 0
         self.stop = StopSwitch()
+        self.bell_settings = {**BELL_DEFAULTS, **(bell or {})}
+        self.quiet_codes = 0  # codes printed since the last bell or keyboard input
 
     @property
     def charset(self) -> frozenset[str]:
@@ -197,6 +211,7 @@ class Teletype:
                     self.column = 0
                 buf += self.tx.encode(ch)
                 self.column += 1
+        self.quiet_codes += len(buf)
         self._send(bytes(buf))
         return len(buf)
 
@@ -252,7 +267,32 @@ class Teletype:
         self.line(char * self.width)
 
     def bell(self, times: int = 1) -> None:
-        self.write("\a" * times)
+        """Ring unconditionally (bell tests). Programs use ring()."""
+        for i in range(times):
+            if i:
+                time.sleep(BELL_GAP)
+            self.write("\a")
+        self.quiet_codes = 0
+
+    def ring(self, event: str) -> bool:
+        """Ring for an event, as many times as [bell] says: 'win', 'received',
+        'done' or 'attention'. Short printouts, such as the menu, never ring:
+        the bell is for moments the visitor should look up. Returns True if
+        it rang."""
+        settings = self.bell_settings
+        times = int(settings.get(event, 0)) if settings["enabled"] else 0
+        if times <= 0:
+            return False
+        self.bell(times)
+        return True
+
+    def ring_if_long(self) -> bool:
+        """Before waiting for the visitor: ring once if the machine has been
+        printing for a long time without a bell, so they know it is their
+        turn. A bell that already rang (e.g. 'done') counts."""
+        if self.quiet_codes * CHAR_TIME < self.bell_settings["long_seconds"]:
+            return False
+        return self.ring("attention")
 
     # Input -------------------------------------------------------------
 
@@ -262,6 +302,7 @@ class Teletype:
         On a single current loop the keyboard prints its own characters, so
         nothing is echoed unless device.echo_input is set.
         """
+        self.ring_if_long()
         if prompt:
             self.write(prompt)
         self.link.discard_input()  # drop stray keys and any loop echo of our own output
@@ -282,6 +323,7 @@ class Teletype:
                 if ch in "\r\n":
                     if ch == "\n" and not chars:
                         continue
+                    self.quiet_codes = 0
                     self._end_input()
                     return "".join(chars).strip()
                 if ch == "\a":
