@@ -47,6 +47,7 @@ DEFAULTS: dict = {
         "submenu_timeout": 120, # seconds a submenu waits before going back
         "calibration_file": "calibration.toml",  # written by `ttystation calibrate`
         "log_dir": "logs",
+        "cache_dir": "cache",   # saved copies of the news, for when the wire is down
     },
     "bell": {
         "enabled": True,        # false silences every program's bell (bell tests still ring)
@@ -57,15 +58,24 @@ DEFAULTS: dict = {
         "long_seconds": 60,     # printing at least this long before a prompt rings once
     },
     "news": {
-        "items_per_page": 3,
-        "max_items": 12,
-        "show_summary": True,
-        "max_summary_chars": 300,
-        "timeout": 10,
+        "headlines_first": True,  # lettered headlines; the visitor picks stories to read
+        "headlines_per_page": 6,
+        "items_per_page": 3,      # with headlines_first = false: full stories per page
+        "max_items": 12,          # at most 12 with headlines_first (letters A to L)
+        "show_summary": True,     # with headlines_first = false: print summaries too
+        "max_summary_chars": 500,
+        "timeout": 10,            # seconds, the whole download included
+        "saved_hours": 24,        # wire down: offer saved news up to this old
+        "idle_timeout": 300,
         "user_agent": "ttystation/0.1",
         "feeds": [
-            {"name": "BBC WORLD NEWS", "url": "https://feeds.bbci.co.uk/news/world/rss.xml"},
-            {"name": "NPR NEWS", "url": "https://feeds.npr.org/1001/rss.xml"},
+            # One wire per subject, each from a careful, regularly updated source.
+            {"name": "WORLD NEWS - BBC", "url": "https://feeds.bbci.co.uk/news/world/rss.xml"},
+            {"name": "UNITED STATES NEWS - NPR", "url": "https://feeds.npr.org/1001/rss.xml"},
+            {"name": "SCIENCE AND NATURE - BBC",
+             "url": "https://feeds.bbci.co.uk/news/science_and_environment/rss.xml"},
+            {"name": "HISTORY AND CULTURE - SMITHSONIAN",
+             "url": "https://www.smithsonianmag.com/rss/latest_articles/"},
         ],
     },
     "weather": {
@@ -81,7 +91,9 @@ DEFAULTS: dict = {
         "year": "",             # e.g. 1943
         "paragraphs": [],       # your own text instead of the built-in introduction
     },
-    "telegram": {},
+    "telegram": {
+        "idle_timeout": 300,    # seconds without an answer before the telegram is cancelled
+    },
     "hangman": {
         "max_misses": 6,
         "words": [],            # empty uses the built-in list

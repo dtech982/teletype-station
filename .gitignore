@@ -8,3 +8,4 @@ build/
 dist/
 calibration.toml
 .DS_Store
+cache/
