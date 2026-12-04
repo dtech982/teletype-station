@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import sys
 import textwrap
+import threading
 import time
 from typing import Callable, Protocol
 
@@ -13,12 +14,46 @@ from .text import sanitize
 # A Model 15 at 60 WPM: 7.42 signal units per character at 45.45 baud.
 CHAR_TIME = 7.42 / 45.45
 
+# Codes sent between checks for a stop request: about one second of printing,
+# so a stop takes effect within a second.
+STOP_CHUNK = 6
+
+
+class PrintStopped(Exception):
+    """Raised out of Teletype.write when a stop was requested."""
+
+    def __init__(self, reason: str = "stop requested"):
+        super().__init__(reason)
+        self.reason = reason
+
+
+class StopSwitch:
+    """A stop request that any thread may set: the web server's stop button,
+    or the station itself. The Teletype checks it between chunks of output."""
+
+    def __init__(self):
+        self._event = threading.Event()
+        self.reason = ""
+
+    def request(self, reason: str) -> None:
+        self.reason = reason
+        self._event.set()
+
+    def clear(self) -> None:
+        self._event.clear()
+        self.reason = ""
+
+    @property
+    def requested(self) -> bool:
+        return self._event.is_set()
+
 
 class Codec(Protocol):
     charset: frozenset[str]
     def encode(self, text: str) -> bytes: ...
     def newline(self, fill: int = 1) -> bytes: ...
     def decode(self, data: bytes) -> str: ...
+    def reset(self) -> None: ...
 
 
 class Link(Protocol):
@@ -26,6 +61,8 @@ class Link(Protocol):
     def write(self, data: bytes) -> None: ...
     def read(self, timeout: float) -> bytes: ...
     def discard_input(self) -> None: ...
+    def discard_output(self) -> None: ...
+    def break_received(self) -> bool: ...
     def close(self) -> None: ...
 
 
@@ -61,6 +98,12 @@ class ConsoleLink:
 
     def discard_input(self) -> None:
         pass
+
+    def discard_output(self) -> None:
+        pass
+
+    def break_received(self) -> bool:
+        return False  # the console keyboard cannot be read while printing
 
     def close(self) -> None:
         self._stream.write("\n")
@@ -101,6 +144,15 @@ class SerialLink:
     def discard_input(self) -> None:
         self._ser.reset_input_buffer()
 
+    def discard_output(self) -> None:
+        self._ser.reset_output_buffer()
+
+    def break_received(self) -> bool:
+        """True if the BREAK key was pressed. BREAK opens the loop, which the
+        port reads as all-space characters (code 0) with framing errors."""
+        waiting = self._ser.in_waiting
+        return bool(waiting) and 0 in self._ser.read(waiting)
+
     def close(self) -> None:
         self._ser.close()
 
@@ -109,14 +161,16 @@ class Teletype:
     """Prints text and reads typed lines, keeping track of the carriage."""
 
     def __init__(self, link: Link, codec_factory: Callable[[], Codec], width: int = 72,
-                 cr_fill: int = 1, echo_input: bool = False):
+                 cr_fill: int = 1, echo_input: bool = False, stop_on_break: bool = False):
         self.link = link
         self.tx = codec_factory()
         self.rx = codec_factory()
         self.width = width
         self.cr_fill = cr_fill
         self.echo_input = echo_input
+        self.stop_on_break = stop_on_break
         self.column = 0
+        self.stop = StopSwitch()
 
     @property
     def charset(self) -> frozenset[str]:
@@ -143,9 +197,36 @@ class Teletype:
                     self.column = 0
                 buf += self.tx.encode(ch)
                 self.column += 1
-        if buf:
-            self.link.write(bytes(buf))
+        self._send(bytes(buf))
         return len(buf)
+
+    def _send(self, data: bytes) -> None:
+        """Send in small chunks, checking for a stop request before each."""
+        for start in range(0, len(data), STOP_CHUNK):
+            self.check_stop()
+            self.link.write(data[start:start + STOP_CHUNK])
+
+    def check_stop(self) -> None:
+        """Raise PrintStopped if a stop was requested. Programs that wait for
+        something other than the keyboard call this while they wait."""
+        if self.stop_on_break and not self.stop.requested and self.link.break_received():
+            self.stop.request("BREAK key on the Teletype")
+        if self.stop.requested:
+            raise PrintStopped(self.stop.reason)
+
+    def recover(self, message: str | None = "--- PRINTING STOPPED ---") -> None:
+        """After a stop: drop unsent output, return the carriage, shift to
+        letters, and print a notice so the paper shows where it stopped."""
+        self.stop.clear()
+        try:
+            self.link.discard_output()
+        except Exception:
+            pass
+        self.tx.reset()  # shift state unknown: the next letter sends LTRS
+        self.column = 1  # force a fresh line even if we think we are at the margin
+        self.start_line()
+        if message:
+            self.line(message)
 
     def line(self, text: str = "") -> None:
         self.write(text + "\n")

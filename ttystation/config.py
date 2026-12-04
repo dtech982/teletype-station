@@ -20,6 +20,7 @@ DEFAULTS: dict = {
         "stop_bits": 1.5,
         "protocol": "baudot",   # "baudot" (raw 5-bit codes) or "ascii" (box converts)
         "echo_input": False,    # True only if typed keys do not print by themselves
+        "stop_on_break": False, # BREAK key stops printing; test with the real converter first
     },
     "printer": {
         "width": 72,
@@ -30,7 +31,7 @@ DEFAULTS: dict = {
     },
     "station": {
         "name": "TELETYPE STATION",
-        "programs": ["news", "weather", "telegram", "hangman", "guess", "banner", "baudot"],
+        "programs": ["news", "weather", "telegram", "photo", "hangman", "guess", "banner", "baudot"],
         "log_dir": "logs",
     },
     "news": {
@@ -74,6 +75,18 @@ DEFAULTS: dict = {
         "feed_lines": 6,
         "idle_timeout": 300,
     },
+    "photo": {
+        "wait_minutes": 10,     # how long a pairing code stays good
+        "max_lines": 80,        # tallest picture accepted
+        "max_minutes": 10,      # longest print accepted
+        "feed_lines": 6,
+    },
+    "web": {
+        "enabled": True,        # serve the photo page (needs pip install -e ".[web]")
+        "host": "127.0.0.1",    # this computer only; "0.0.0.0" lets phones on the network in
+        "port": 8080,
+        "public_url": "",       # address printed on the Teletype; default http://localhost:PORT
+    },
 }
 
 
@@ -115,4 +128,5 @@ def build_teletype(config: dict, force_sim: bool = False, fast: bool = False) ->
     else:
         raise SystemExit(f"Unknown device.mode {mode!r}")
     return Teletype(link, factory, width=prn["width"], cr_fill=prn["cr_fill"],
-                    echo_input=dev["echo_input"])
+                    echo_input=dev["echo_input"],
+                    stop_on_break=dev["stop_on_break"] and mode == "serial")

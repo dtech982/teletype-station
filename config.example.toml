@@ -11,6 +11,8 @@ data_bits = 5
 stop_bits = 1.5
 protocol = "baudot"     # "baudot" = send raw 5-bit codes; "ascii" = the box converts ASCII itself
 echo_input = false      # leave false if typed keys print by themselves (normal on one loop)
+stop_on_break = false   # true: the BREAK key stops a printout. Test with the real converter
+                        # first: on one loop the laptop may read its own output back.
 
 [printer]
 width = 72              # characters per line
@@ -21,7 +23,7 @@ sim_speed = 1.0         # simulator only: 1.0 is real speed, 2.0 twice as fast, 
 
 [station]
 name = "TELETYPE STATION"
-programs = ["news", "weather", "telegram", "hangman", "guess", "banner", "baudot"]   # menu order
+programs = ["news", "weather", "telegram", "photo", "hangman", "guess", "banner", "baudot"]   # menu order
 log_dir = "logs"
 
 [news]
@@ -66,3 +68,17 @@ idle_timeout = 300
 max_chars = 20
 feed_lines = 6
 idle_timeout = 300
+
+# Print your photo: the web page converts a picture to characters and sends
+# them here. Needs:  pip install -e ".[web]"
+[photo]
+wait_minutes = 10       # how long a pairing code stays good
+max_lines = 80          # tallest picture accepted
+max_minutes = 10        # longest print accepted
+feed_lines = 6
+
+[web]
+enabled = true
+host = "127.0.0.1"      # this computer only; "0.0.0.0" lets phones on the network in
+port = 8080             # or: ttystation --web-port 8081
+public_url = ""         # address printed on the Teletype; default http://localhost:PORT

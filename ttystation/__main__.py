@@ -20,6 +20,35 @@ def _setup_logging(config: dict) -> None:
     )
 
 
+def _start_web(config: dict, args: argparse.Namespace) -> dict:
+    """Start the photo web page in a background thread. Returns the services
+    the photo program needs, or {} if the page is off or cannot start.
+    Messages go to stderr so they stay out of the simulated Teletype output."""
+    web = config["web"]
+    if args.no_web or not web["enabled"] or "photo" not in config["station"]["programs"]:
+        return {}
+    port = args.web_port or web["port"]
+    try:
+        from .webserver import start_in_thread
+    except ImportError:
+        print("[web] photo printing is off: install it with  pip install -e \".[web]\"", file=sys.stderr)
+        return {}
+    from .jobs import JobBoard, Limits
+
+    photo, printer = config["photo"], config["printer"]
+    limits = Limits(max_cols=printer["width"], max_lines=photo["max_lines"],
+                    max_seconds=photo["max_minutes"] * 60, variant=printer["code"],
+                    cr_fill=printer["cr_fill"])
+    board = JobBoard(limits)
+    if start_in_thread(board, web["host"], port) is None:
+        print(f"[web] could not start the photo page on port {port} (in use?). "
+              f"Try --web-port. Photo printing is off.", file=sys.stderr)
+        return {}
+    url = web["public_url"] or f"http://localhost:{port}"
+    print(f"[web] photo page: http://localhost:{port}", file=sys.stderr)
+    return {"jobs": board, "url": url}
+
+
 def _parser() -> argparse.ArgumentParser:
     common = argparse.ArgumentParser(add_help=False)
     common.add_argument("--config", help="path to config.toml")
@@ -28,7 +57,9 @@ def _parser() -> argparse.ArgumentParser:
 
     parser = argparse.ArgumentParser(prog="ttystation", description="Interactive station for a Baudot Teletype.")
     sub = parser.add_subparsers(dest="command")
-    sub.add_parser("station", parents=[common], help="run the visitor menu (default)")
+    station = sub.add_parser("station", parents=[common], help="run the visitor menu (default)")
+    station.add_argument("--web-port", type=int, help="port for the photo web page (default from config, 8080)")
+    station.add_argument("--no-web", action="store_true", help="do not start the photo web page")
 
     diag = sub.add_parser("diag", parents=[common], help="maintenance tests")
     diag.add_argument("--tests", help="comma-separated test names (default: all)")
@@ -76,7 +107,8 @@ def main(argv: list[str] | None = None) -> int:
         if args.command == "station":
             from .programs import load_programs
             from .station import Station
-            Station(tty, config, load_programs(config)).run()
+            services = _start_web(config, args)
+            Station(tty, config, load_programs(config, services)).run()
         elif args.command == "diag":
             from .diagnostics import TESTS, run_diagnostics
             names = [n.strip() for n in args.tests.split(",")] if args.tests else list(TESTS)
@@ -87,8 +119,12 @@ def main(argv: list[str] | None = None) -> int:
             run_diagnostics(tty, config, names, ask=not args.auto)
         elif args.command == "print":
             text = " ".join(args.text) if args.text else sys.stdin.read()
-            tty.write(text)
-            tty.start_line()
+            try:
+                tty.write(text)
+                tty.start_line()
+            except KeyboardInterrupt:
+                tty.recover()
+                print("\n[operator] printing stopped", file=sys.stderr)
     except (KeyboardInterrupt, EOFError):
         print("\n[station closed]")
     finally:

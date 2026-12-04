@@ -1,0 +1,791 @@
+/* ARTyping page styles, from the portfolio version (web/artyping/ARTypingPage.css).
+   Changes: the portfolio's palette and font variables are defined here, the
+   Remington Noiseless @font-face is dropped (its .ttf is not included; the
+   canvas falls back to Courier), and Teletype-mode styles are added at the end. */
+
+:root {
+  --cream: #f5f0e6;
+  --cream-dark: #ece4d4;
+  --cream-darker: #e3d9c6;
+  --navy: #1a2744;
+  --charcoal: #2b2b2b;
+  --muted: #6b665d;
+  --gold: #c9a84c;
+  --gold-dark: #a6862f;
+  --gold-light: #e3cd8c;
+  --font-heading: Georgia, 'Times New Roman', serif;
+  --font-body: Georgia, 'Times New Roman', serif;
+  --font-label: 'Courier New', Courier, monospace;
+}
+
+body { margin: 0; }
+[hidden] { display: none !important; }
+/* ─────────────────────────────────────────
+      ARTYPING PAGE
+   Matches portfolio cream/navy/gold palette
+───────────────────────────────────────── */
+.art-page {
+  min-height: 100vh;
+  background: var(--cream);
+  background-image:
+    linear-gradient(var(--cream-darker) 1px, transparent 1px),
+    linear-gradient(90deg, var(--cream-darker) 1px, transparent 1px);
+  background-size: 50px 50px;
+  background-color: var(--cream);
+  padding: 0 1.5rem 2rem;
+  overflow-x: hidden;
+}
+
+/* ─────────────────────────────────────────
+   MASTHEAD
+───────────────────────────────────────── */
+.art-masthead {
+  max-width: 1400px;
+  margin: 0 auto;
+  padding: 1.5rem 0 1rem;
+}
+
+.art-masthead__inner {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 0.75rem 0;
+}
+
+.art-rule {
+  height: 1px;
+  background: var(--gold);
+  opacity: 0.5;
+}
+
+.art-eyebrow {
+  font-family: var(--font-label);
+  font-size: 0.55rem;
+  letter-spacing: 0.28em;
+  text-transform: uppercase;
+  color: var(--gold-dark);
+  margin: 0 0 0.25rem;
+}
+
+.art-title {
+  font-family: var(--font-heading);
+  font-weight: normal;
+  font-size: clamp(1.4rem, 3.5vw, 2.2rem);
+  color: var(--navy);
+  text-transform: uppercase;
+  letter-spacing: 0.1em;
+  margin: 0;
+}
+
+.art-subtitle {
+  font-family: var(--font-body);
+  font-size: 0.85rem;
+  color: var(--muted);
+  font-style: italic;
+  margin: 0.2rem 0 0;
+}
+
+.art-status-group {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 0.5rem;
+}
+
+.art-selected-info {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  background: var(--cream-dark);
+  border: 1px solid var(--gold);
+  padding: 0.3rem 0.6rem;
+}
+
+.art-selected-char {
+  font-family: 'Courier New', monospace;
+  font-size: 1rem;
+  color: var(--navy);
+  min-width: 1rem;
+  text-align: center;
+}
+
+.art-status {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  font-family: var(--font-label);
+  font-size: 0.52rem;
+  letter-spacing: 0.15em;
+  text-transform: uppercase;
+  color: var(--muted);
+}
+
+.art-status__dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--gold);
+  flex-shrink: 0;
+  animation: art-pulse 2s ease-in-out infinite;
+}
+
+.art-status__dot--ready {
+  background: #4caf50;
+  animation: none;
+}
+
+@keyframes art-pulse {
+  0%, 100% { opacity: 1; }
+  50%       { opacity: 0.3; }
+}
+
+/* ─────────────────────────────────────────
+   LAYOUT
+───────────────────────────────────────── */
+.art-layout {
+  display: grid;
+  grid-template-columns: 340px 1fr;
+  gap: 1.25rem;
+  max-width: 1400px;
+  margin: 1rem auto 0;
+  align-items: start;
+}
+
+.art-preview-col {
+  display: flex;
+  flex-direction: column;
+  gap: 1rem;
+  min-width: 0;
+}
+
+@media (max-width: 860px) {
+  .art-layout {
+    grid-template-columns: 1fr;
+  }
+
+  .art-panel--controls {
+    position: static;
+    max-height: none;
+    overflow-y: visible;
+  }
+}
+
+/* ─────────────────────────────────────────
+   PANELS
+───────────────────────────────────────── */
+.art-panel {
+  background: #FAF8F2;
+  border: 1px solid var(--cream-darker);
+  box-shadow: 2px 3px 0 #E8E0CC;
+}
+
+.art-panel--controls {
+  padding: 1.25rem;
+  display: flex;
+  flex-direction: column;
+  gap: 1rem;
+  position: sticky;
+  top: 1rem;
+  max-height: calc(100vh - 2rem);
+  overflow-y: auto;
+}
+
+/* Info bar panel -- fixed width, no overflow */
+.art-panel--info {
+  padding: 0.75rem 1rem;
+  display: flex;
+  flex-direction: column;
+  gap: 0.5rem;
+}
+
+/* Canvas sits outside any panel -- no clipping box */
+.art-canvas-wrap {
+  display: block;
+  line-height: 0;
+  overflow-x: auto;
+}
+
+/* ─────────────────────────────────────────
+   DROP ZONE
+───────────────────────────────────────── */
+.art-drop {
+  border: 1px dashed var(--gold);
+  border-radius: 2px;
+  padding: 1.25rem;
+  text-align: center;
+  cursor: pointer;
+  transition: background 0.2s, border-color 0.2s;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 0.4rem;
+}
+
+.art-drop:hover,
+.art-drop--active {
+  background: var(--cream-dark);
+  border-color: var(--navy);
+}
+
+.art-drop__icon {
+  font-size: 1.5rem;
+  color: var(--gold-dark);
+}
+
+.art-drop__text {
+  font-family: var(--font-label);
+  font-size: 0.54rem;
+  letter-spacing: 0.15em;
+  text-transform: uppercase;
+  color: var(--muted);
+}
+
+/* ─────────────────────────────────────────
+   SECTIONS
+───────────────────────────────────────── */
+.art-section {
+  display: flex;
+  flex-direction: column;
+  gap: 0.5rem;
+  padding-top: 0.75rem;
+  border-top: 1px solid var(--cream-darker);
+}
+
+.art-section__label {
+  font-family: var(--font-label);
+  font-size: 0.52rem;
+  letter-spacing: 0.2em;
+  text-transform: uppercase;
+  color: var(--gold-dark);
+  margin: 0;
+}
+
+.art-section__hint {
+  font-size: 0.44rem;
+  color: var(--muted);
+  text-transform: none;
+  letter-spacing: 0.05em;
+}
+
+/* ─────────────────────────────────────────
+   CONTROLS
+───────────────────────────────────────── */
+.art-control {
+  display: flex;
+  flex-direction: column;
+  gap: 0.25rem;
+  flex: 1;
+}
+
+.art-control label,
+.art-check {
+  font-family: var(--font-label);
+  font-size: 0.5rem;
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+  color: var(--charcoal);
+  display: flex;
+  align-items: center;
+  gap: 0.4rem;
+}
+
+.art-val {
+  color: var(--gold-dark);
+  font-variant-numeric: tabular-nums;
+}
+
+.art-row {
+  display: flex;
+  gap: 0.75rem;
+  align-items: flex-start;
+}
+
+/* Range inputs */
+input[type='range'].art-control input,
+.art-control input[type='range'],
+.art-panel input[type='range'] {
+  width: 100%;
+  accent-color: var(--gold-dark);
+  cursor: pointer;
+}
+
+/* Number inputs */
+.art-panel input[type='number'],
+.art-panel select.art-select {
+  width: 100%;
+  background: var(--cream);
+  border: 1px solid var(--cream-darker);
+  color: var(--navy);
+  font-family: var(--font-label);
+  font-size: 0.55rem;
+  letter-spacing: 0.08em;
+  padding: 0.35rem 0.5rem;
+  outline: none;
+  box-sizing: border-box;
+}
+
+.art-panel input[type='number']:focus,
+.art-panel select.art-select:focus {
+  border-color: var(--gold);
+}
+
+.art-panel input[type='range'] {
+  width: 100%;
+  accent-color: var(--navy);
+}
+
+/* ─────────────────────────────────────────
+   CHARACTER MAPPING
+───────────────────────────────────────── */
+.art-mapping-controls {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  flex-wrap: wrap;
+}
+
+.art-gradient {
+  width: 100%;
+  height: 28px;
+  border-radius: 2px;
+  border: 1px solid var(--cream-darker);
+  display: block;
+}
+
+.art-mapping-table {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.3rem;
+  max-height: 120px;
+  overflow-y: auto;
+  padding-right: 4px;
+}
+
+.art-mapping-row {
+  display: flex;
+  align-items: center;
+  gap: 0.25rem;
+}
+
+.art-mapping-idx {
+  font-family: var(--font-label);
+  font-size: 0.44rem;
+  color: var(--muted);
+  width: 14px;
+  text-align: right;
+}
+
+.art-mapping-input {
+  width: 36px !important;
+  text-align: center;
+  font-family: 'Courier New', monospace !important;
+  font-size: 0.75rem !important;
+  padding: 0.2rem 0.25rem !important;
+  border: 1px solid var(--cream-darker) !important;
+  background: var(--cream) !important;
+  color: var(--navy) !important;
+}
+
+.art-fill-char {
+  width: 40px !important;
+  text-align: center;
+  font-family: 'Courier New', monospace !important;
+  padding: 0.2rem !important;
+  border: 1px solid var(--cream-darker) !important;
+  background: var(--cream) !important;
+  font-size: 0.75rem !important;
+}
+
+/* ─────────────────────────────────────────
+   BUTTONS
+───────────────────────────────────────── */
+.art-btn {
+  font-family: var(--font-label);
+  font-size: 0.52rem;
+  letter-spacing: 0.15em;
+  text-transform: uppercase;
+  border: none;
+  cursor: pointer;
+  padding: 0.5rem 0.85rem;
+  transition: background 0.2s, color 0.2s;
+}
+
+.art-btn--primary {
+  background: var(--navy);
+  color: var(--gold-light);
+}
+
+.art-btn--primary:hover {
+  background: var(--gold-dark);
+  color: var(--cream);
+}
+
+.art-btn--ghost {
+  background: var(--cream-dark);
+  color: var(--charcoal);
+  border: 1px solid var(--cream-darker);
+}
+
+.art-btn--ghost:hover {
+  background: var(--cream-darker);
+}
+
+.art-btn--small {
+  background: var(--cream-dark);
+  color: var(--navy);
+  border: 1px solid var(--cream-darker);
+  font-size: 0.48rem;
+  padding: 0.3rem 0.6rem;
+}
+
+.art-btn--small:hover {
+  background: var(--navy);
+  color: var(--gold-light);
+  border-color: var(--navy);
+}
+
+.art-actions {
+  display: flex;
+  gap: 0.5rem;
+  flex-wrap: wrap;
+  padding-top: 0.75rem;
+  border-top: 1px solid var(--cream-darker);
+}
+
+/* ─────────────────────────────────────────
+   INFO BAR
+───────────────────────────────────────── */
+.art-info-bar {
+  display: flex;
+  gap: 1.5rem;
+  align-items: center;
+  flex-wrap: wrap;
+  padding-bottom: 0.75rem;
+  border-bottom: 1px solid var(--cream-darker);
+}
+
+.art-info-item {
+  display: flex;
+  flex-direction: column;
+  gap: 0.1rem;
+}
+
+.art-info-label {
+  font-family: var(--font-label);
+  font-size: 0.44rem;
+  letter-spacing: 0.15em;
+  text-transform: uppercase;
+  color: var(--gold-dark);
+}
+
+.art-info-val {
+  font-family: 'Remington', 'Courier New', monospace;
+  font-size: 0.72rem;
+  color: var(--navy);
+}
+
+.art-zoom {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  margin-left: auto;
+  flex-wrap: wrap;
+}
+
+.art-zoom input {
+  width: 120px;
+  accent-color: var(--navy);
+}
+
+/* ─────────────────────────────────────────
+   CANVAS -- detached from panel, grows freely
+───────────────────────────────────────── */
+.art-canvas {
+  display: block;
+  cursor: crosshair;
+  box-shadow: 0 4px 24px rgba(26,39,68,0.18);
+  /* Canvas grows freely -- no clipping parent */
+}
+
+.art-hint {
+  font-family: var(--font-label);
+  font-size: 0.46rem;
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+  color: var(--muted);
+  text-align: center;
+  margin: 0;
+}
+
+/* ─────────────────────────────────────────
+   FOOTER
+───────────────────────────────────────── */
+.art-footer {
+  max-width: 1400px;
+  margin: 1.5rem auto 0;
+  text-align: center;
+}
+
+.art-footer-text {
+  font-family: var(--font-label);
+  font-size: 0.5rem;
+  letter-spacing: 0.15em;
+  text-transform: uppercase;
+  color: var(--muted);
+  margin-top: 0.4rem;
+}
+
+.art-footer-text a {
+  color: var(--navy);
+  text-decoration: none;
+  transition: color 0.2s;
+}
+
+.art-footer-text a:hover {
+  color: var(--gold-dark);
+}
+
+/* ─────────────────────────────────────────
+   MOBILE
+───────────────────────────────────────── */
+@media (max-width: 640px) {
+  .art-page {
+    padding: 0 1rem 2rem;
+  }
+
+  .art-panel--controls {
+    position: static;
+    max-height: none;
+  }
+
+  .art-masthead__inner {
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 0.5rem;
+  }
+
+  .art-info-bar {
+    gap: 0.75rem;
+  }
+
+  .art-zoom {
+    margin-left: 0;
+  }
+}
+
+/* ── Modal overlay ── */
+.art-modal-overlay {
+  position: fixed;
+  inset: 0;
+  background: rgba(26,39,68,0.7);
+  z-index: 1000;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 2rem;
+}
+
+.art-modal {
+  background: #FAF8F2;
+  border: 1px solid var(--gold);
+  max-width: 480px;
+  width: 100%;
+  padding: 2rem;
+  display: flex;
+  flex-direction: column;
+  gap: 1rem;
+}
+
+.art-modal__rule {
+  height: 1px;
+  background: var(--gold);
+  opacity: 0.4;
+}
+
+.art-modal__title {
+  font-family: var(--font-heading);
+  font-size: 1.1rem;
+  text-transform: uppercase;
+  letter-spacing: 0.08em;
+  color: var(--navy);
+  margin: 0;
+}
+
+.art-modal__body {
+  font-family: var(--font-body);
+  font-size: 0.88rem;
+  color: var(--charcoal);
+  line-height: 1.7;
+  margin: 0;
+}
+
+.art-modal__actions {
+  display: flex;
+  gap: 0.75rem;
+}
+
+/* ── Alignment buttons ── */
+.art-align-row {
+  display: flex;
+  gap: 0.5rem;
+}
+
+.art-btn--align {
+  background: var(--cream-dark);
+  color: var(--charcoal);
+  border: 1px solid var(--cream-darker);
+  padding: 0.4rem 0.75rem;
+  font-size: 1rem;
+}
+
+.art-btn--align:hover {
+  background: var(--navy);
+  color: var(--gold-light);
+  border-color: var(--navy);
+}
+
+.art-btn--align-active {
+  background: var(--navy) !important;
+  color: var(--gold-light) !important;
+  border-color: var(--navy) !important;
+}
+
+/* ── Flip / icon button ── */
+.art-btn--icon {
+  background: var(--cream-dark);
+  color: var(--navy);
+  border: 1px solid var(--cream-darker);
+  padding: 0.35rem 0.6rem;
+  font-size: 1rem;
+  align-self: flex-end;
+  flex-shrink: 0;
+}
+
+.art-btn--icon:hover {
+  background: var(--navy);
+  color: var(--gold-light);
+  border-color: var(--navy);
+}
+
+/* ── Validation error banner ─────────────────────────────────────────────────
+   Add this block to the bottom of ARTypingPage.css
+───────────────────────────────────────── */
+.art-validation-error {
+  position: fixed;
+  top: 1rem;
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 2000;
+  background: #7a1a0a;
+  color: #fff;
+  padding: 0.6rem 1rem;
+  display: flex;
+  align-items: center;
+  gap: 0.75rem;
+  font-family: var(--font-label);
+  font-size: 0.58rem;
+  letter-spacing: 0.1em;
+  box-shadow: 0 4px 16px rgba(0,0,0,0.3);
+  max-width: 90vw;
+}
+
+.art-validation-error .art-btn--small {
+  background: rgba(255,255,255,0.15);
+  color: #fff;
+  border-color: rgba(255,255,255,0.3);
+  flex-shrink: 0;
+}
+/* ─────────────────────────────────────────
+   TELETYPE MODE (added for teletype-station)
+───────────────────────────────────────── */
+.art-mode-row {
+  display: flex;
+  gap: 0.4rem;
+}
+.art-mode-row .art-btn { flex: 1; }
+.art-btn--mode-active,
+.art-btn--size-active {
+  background: var(--navy);
+  color: var(--cream);
+  border-color: var(--navy);
+}
+.art-size-row {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 0.4rem;
+}
+.art-btn--size {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 0.15rem;
+  padding: 0.45rem 0.3rem;
+  line-height: 1.2;
+}
+.art-btn--size small {
+  font-size: 0.6rem;
+  letter-spacing: 0.05em;
+  text-transform: none;
+  opacity: 0.85;
+}
+.art-btn--size-over small { color: #cc2200; }
+.art-send {
+  border: 1px solid var(--gold);
+  background: var(--cream-dark);
+  padding: 0.75rem;
+}
+.art-code-input {
+  font-family: var(--font-label);
+  font-size: 1.6rem;
+  letter-spacing: 0.5em;
+  text-transform: uppercase;
+  width: 8.5ch;
+  padding: 0.2rem 0.4rem;
+  border: 1px solid var(--navy);
+  background: #fff;
+  color: var(--navy);
+}
+.art-send__buttons {
+  display: flex;
+  gap: 0.5rem;
+  margin-top: 0.6rem;
+  flex-wrap: wrap;
+}
+.art-btn--stop {
+  background: #b3261e;
+  border-color: #b3261e;
+  color: #fff;
+  font-weight: bold;
+}
+.art-btn--stop:hover { background: #8c1d17; }
+.art-btn:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+.art-send__status {
+  font-family: var(--font-label);
+  font-size: 0.75rem;
+  color: var(--navy);
+  margin: 0.6rem 0 0;
+  min-height: 1.2em;
+}
+.art-send__status--error { color: #b3261e; }
+.art-note {
+  font-family: var(--font-body);
+  font-size: 0.75rem;
+  color: var(--muted);
+  font-style: italic;
+  margin: 0.25rem 0 0;
+}
+
+/* Hosted without a station (on a website): no sending */
+.no-station .art-send { display: none !important; }
+
+/* Formerly inline styles (inline style attributes are blocked by the CSP) */
+.u-push-right { margin-left: auto; }
+.u-gap-top { margin-top: 0.5rem; }
+.u-gap-top-sm { margin-top: 0.35rem; }
+.art-color-row { display: flex; align-items: center; gap: 0.5rem; }
+.art-color-input {
+  width: 32px; height: 24px; border: none; background: none; cursor: pointer; padding: 0;
+}

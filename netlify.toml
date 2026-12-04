@@ -1,0 +1,12 @@
+# Hosts the ARTyping page (ttystation/web) as a static site: design and
+# export only. No build step; the files are published as they are.
+[build]
+  publish = "ttystation/web"
+  command = ""
+
+[[headers]]
+  for = "/*"
+  [headers.values]
+    X-Content-Type-Options = "nosniff"
+    Referrer-Policy = "strict-origin-when-cross-origin"
+    Content-Security-Policy = "default-src 'self'; img-src 'self' data: blob:; style-src 'self'; script-src 'self'; connect-src 'self'; object-src 'none'; base-uri 'none'; frame-ancestors 'self'"
