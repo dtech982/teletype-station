@@ -29,6 +29,12 @@ class FakeLink:
     def discard_input(self):
         pass
 
+    def discard_output(self):
+        pass
+
+    def break_received(self):
+        return False
+
     def close(self):
         pass
 

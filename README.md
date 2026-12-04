@@ -4,7 +4,8 @@ Interactive menu software and maintenance diagnostics for antique 5-level
 Baudot Teletype machines (Model 14, 15, 28 class, 60 WPM, 45.45 baud).
 
 A visitor picks an option on the Teletype keyboard and the machine prints the
-result: wire news, a weather report, a telegram they compose, a game
+result: wire news, a weather report, a telegram they compose, their photo
+as character art, a game
 (hangman, or the machine guessing a number they think of), their name as a
 block-letter banner to tear off and keep, or their name in Baudot code with an
 explanation of how the machine sends it. Everything
@@ -20,6 +21,7 @@ FRI DEC 4 2026 1:41 AM
   N  LATEST NEWS
   W  WEATHER REPORT
   T  SEND A TELEGRAM
+  P  PRINT YOUR PHOTO
   H  HANGMAN
   G  THE MACHINE GUESSES YOUR NUMBER
   B  YOUR NAME IN BIG LETTERS
@@ -48,6 +50,49 @@ Press Ctrl+C to stop. The simulator sends every character through the same
 Baudot encoder the real machine uses and decodes it for the screen, so the
 screen shows exactly what the machine would print, including characters that
 were replaced or dropped.
+
+## Stopping a printout
+
+Anything long can be stopped, and the station keeps running:
+
+- **Ctrl+C on the laptop** while something prints (or a program waits) stops
+  it within about a second, prints `--- PRINTING STOPPED ---` on a fresh line
+  in letters shift, and returns to the menu. Ctrl+C at the menu quits.
+- **Stop printing** on the photo page stops that visitor's own photo.
+- **BREAK key** on the Teletype, if `device.stop_on_break = true`. Off by
+  default: test it with the real converter, since on one loop the laptop may
+  read its own output back.
+
+Every stop is logged in `logs/station.log`; a stopped diagnostic run is
+recorded as `STOPPED` in the maintenance log.
+
+A software stop only stops sending characters. The motor keeps running and a
+mechanical or electrical fault is not helped by it: keep a physical switch for
+the motor and loop supply within the operator's reach.
+
+## Print your photo
+
+```
+pip install -e ".[web]"
+ttystation --sim                 # prints: [web] photo page: http://localhost:8080
+ttystation --sim --web-port 8081 # another port
+ttystation --no-web              # without the photo page
+```
+
+A visitor presses P. The Teletype prints the page address and a 4-character
+code, then waits up to 10 minutes. On the page (open it in a browser on the
+laptop) they choose a photo, pick Small, Medium or Large (each shows its print
+time), enter the code and press Send to Teletype. The photo is converted to
+characters in the browser; only that text reaches the station, and nothing is
+stored. The server refuses unknown or expired codes, art wider than the
+platen, more than 80 lines or 10 minutes of printing, and any character the
+machine cannot print.
+
+The page is a standalone version of the ARTyping generator
+(`ttystation/web/`, no build step). Its Typewriter mode still makes templates
+for typing by hand. Settings are in the `[photo]` and `[web]` sections of the
+config. The server listens on this computer only (`web.host`); phones on the
+network need `host = "0.0.0.0"` and `public_url` set to the laptop's address.
 
 ## Connecting a Teletype
 
@@ -138,7 +183,10 @@ ttystation/
   config.py       Defaults and config.toml loading
   station.py      Visitor menu loop
   diagnostics.py  Maintenance tests and log
-  programs/       News, weather, telegram, games, name banner, name in Baudot
+  jobs.py         Photo pairing codes, job validation
+  webserver.py    Photo web page and job API (optional web extra)
+  web/            The photo page: HTML, CSS, JS
+  programs/       News, weather, telegram, photo, games, name banner, name in Baudot
 tests/            python -m unittest
 ```
 
@@ -163,5 +211,6 @@ confirm when the machine is connected:
 ## Tests
 
 ```
+pip install -e ".[web,test]"   # web tests are skipped without these
 python -m unittest -v
 ```

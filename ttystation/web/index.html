@@ -1,0 +1,323 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Print Your Photo · Teletype Station</title>
+  <link rel="icon" href="data:,">
+  <link rel="stylesheet" href="artyping.css">
+  <script type="module" src="artyping.js"></script>
+</head>
+<body>
+<div class="art-page" tabindex="-1">
+
+  <div class="art-validation-error" role="alert" id="validation" hidden>
+    <span id="validation-text"></span>
+    <button class="art-btn art-btn--small" id="validation-close" aria-label="Dismiss">✕</button>
+  </div>
+
+  <div class="art-modal-overlay" id="warning" hidden>
+    <div class="art-modal" role="dialog" aria-modal="true" aria-labelledby="warning-title">
+      <div class="art-modal__rule"></div>
+      <p class="art-modal__title" id="warning-title">Custom Edits Will Be Lost</p>
+      <p class="art-modal__body">
+        You have custom character edits in this template. This action will regenerate
+        the grid and remove all custom characters. Do you want to proceed?
+      </p>
+      <div class="art-modal__actions">
+        <button class="art-btn art-btn--primary" id="warning-proceed">Proceed Anyway</button>
+        <button class="art-btn art-btn--ghost" id="warning-cancel">Cancel</button>
+      </div>
+      <div class="art-modal__rule"></div>
+    </div>
+  </div>
+
+  <!-- Masthead -->
+  <div class="art-masthead">
+    <div class="art-rule"></div>
+    <div class="art-masthead__inner">
+      <div>
+        <p class="art-eyebrow">Teletype Station</p>
+        <h1 class="art-title">ARTyping Generator</h1>
+        <p class="art-subtitle">Convert images to typewriter and Teletype character art</p>
+      </div>
+      <div class="art-status-group">
+        <div class="art-selected-info" id="selected" hidden>
+          <span class="art-info-label">Selected</span>
+          <span class="art-selected-char" id="selected-char"></span>
+          <span class="art-info-label" id="selected-pos"></span>
+          <button class="art-btn art-btn--small" id="deselect">Deselect</button>
+        </div>
+        <div class="art-status">
+          <span class="art-status__dot" id="status-dot"></span>
+          <span class="art-status__text" id="status">Loading...</span>
+        </div>
+      </div>
+    </div>
+    <div class="art-rule"></div>
+  </div>
+
+  <div class="art-layout">
+
+    <!-- Controls -->
+    <aside class="art-panel art-panel--controls">
+
+      <div class="art-section">
+        <p class="art-section__label">Output</p>
+        <div class="art-mode-row" role="group" aria-label="Output mode">
+          <button class="art-btn art-btn--small" data-mode="teletype">Teletype</button>
+          <button class="art-btn art-btn--small" data-mode="typewriter">Typewriter</button>
+        </div>
+        <p class="art-note" id="mode-note"></p>
+      </div>
+
+      <div class="art-drop" id="drop" role="button" tabindex="0">
+        <span class="art-drop__icon">◈</span>
+        <span class="art-drop__text">Drop image or click to upload</span>
+        <input id="file-input" type="file" accept="image/*" hidden>
+      </div>
+
+      <!-- Teletype: size and send -->
+      <div class="art-section" data-only="teletype">
+        <p class="art-section__label">Size <span class="art-section__hint">(time to print at 6 characters a second)</span></p>
+        <div class="art-size-row" id="sizes"></div>
+        <p class="art-note" id="size-note"></p>
+      </div>
+
+      <div class="art-section art-send" data-only="teletype">
+        <p class="art-section__label">Send to Teletype</p>
+        <label class="art-control" for="code">
+          <span>Code printed on the Teletype</span>
+        </label>
+        <input class="art-code-input" id="code" maxlength="4" autocomplete="off"
+               autocapitalize="characters" spellcheck="false" inputmode="text" placeholder="····">
+        <div class="art-send__buttons">
+          <button class="art-btn art-btn--primary" id="send">Send to Teletype</button>
+          <button class="art-btn art-btn--stop" id="stop" disabled>Stop</button>
+        </div>
+        <p class="art-send__status" id="send-status" aria-live="polite"></p>
+        <p class="art-note">Your picture is turned into characters on this page. Only the characters are
+          sent to the Teletype; the photo itself never leaves your device.</p>
+      </div>
+
+      <!-- Paper settings (typewriter) -->
+      <div class="art-section" data-only="typewriter">
+        <p class="art-section__label">Paper</p>
+        <div class="art-row">
+          <div class="art-control">
+            <label for="paperWidth">Width (in)</label>
+            <input type="number" id="paperWidth" min="1" max="30" step="0.1">
+          </div>
+          <div class="art-control">
+            <label for="paperHeight">Height (in)</label>
+            <input type="number" id="paperHeight" min="1" max="50" step="0.1">
+          </div>
+          <button class="art-btn art-btn--icon" title="Flip orientation" id="flip">⇄</button>
+        </div>
+        <div class="art-row">
+          <div class="art-control">
+            <label for="leftMargin">Left margin (in)</label>
+            <input type="number" id="leftMargin" min="0" max="10" step="0.05">
+          </div>
+          <div class="art-control">
+            <label for="rightMargin">Right margin (in)</label>
+            <input type="number" id="rightMargin" min="0" max="10" step="0.05">
+          </div>
+        </div>
+        <div class="art-control">
+          <label for="topSkipLines">Skip lines from top <span class="art-val" id="topSkipLines-val"></span></label>
+          <input type="range" id="topSkipLines" min="0" max="30">
+        </div>
+      </div>
+
+      <div class="art-section">
+        <div class="art-control">
+          <label>Alignment</label>
+          <div class="art-align-row" id="align">
+            <button class="art-btn art-btn--align" data-align="left" title="Left">⬅</button>
+            <button class="art-btn art-btn--align" data-align="center" title="Center">⬌</button>
+            <button class="art-btn art-btn--align" data-align="right" title="Right">➡</button>
+          </div>
+        </div>
+        <div class="art-row">
+          <div class="art-info-item">
+            <span class="art-info-label">Max cols</span>
+            <span class="art-info-val" id="max-cols"></span>
+          </div>
+          <div class="art-info-item" data-only="typewriter">
+            <span class="art-info-label">Max rows</span>
+            <span class="art-info-val" id="max-rows"></span>
+          </div>
+        </div>
+      </div>
+
+      <!-- Typewriter spacing -->
+      <div class="art-section" data-only="typewriter">
+        <p class="art-section__label">Typewriter Spacing</p>
+        <div class="art-row">
+          <div class="art-control">
+            <label for="preset">Preset</label>
+            <select class="art-select" id="preset">
+              <option value="pica">Pica — 10 CPI</option>
+              <option value="elite">Elite — 12 CPI</option>
+              <option value="custom">Custom</option>
+            </select>
+          </div>
+          <div class="art-control">
+            <label for="cpi">CPI</label>
+            <input type="number" id="cpi" min="1" max="20">
+          </div>
+          <div class="art-control">
+            <label for="lpi">LPI</label>
+            <input type="number" id="lpi" min="1" max="12">
+          </div>
+        </div>
+      </div>
+
+      <!-- Image settings -->
+      <div class="art-section">
+        <p class="art-section__label">Image</p>
+        <div class="art-control" data-only="typewriter">
+          <label for="imgScale">Scale <span class="art-val" id="imgScale-val"></span>
+            <span class="art-section__hint"> of printable width</span></label>
+          <input type="range" id="imgScale" min="0.05" max="1" step="0.01">
+        </div>
+        <div class="art-control">
+          <label for="rotation">Rotation <span class="art-val" id="rotation-val"></span></label>
+          <input type="range" id="rotation" min="-180" max="180">
+        </div>
+        <div class="art-row">
+          <div class="art-control">
+            <label for="brightness">Brightness <span class="art-val" id="brightness-val"></span></label>
+            <input type="range" id="brightness" min="-100" max="100">
+          </div>
+          <div class="art-control">
+            <label for="contrast">Contrast <span class="art-val" id="contrast-val"></span></label>
+            <input type="range" id="contrast" min="-100" max="100">
+          </div>
+        </div>
+        <label class="art-check">
+          <input type="checkbox" id="alphaThresh">
+          Threshold alpha <span class="art-section__hint">(hard edge at 50% opacity; off blends edges into white)</span>
+        </label>
+      </div>
+
+      <!-- Character mapping -->
+      <div class="art-section">
+        <p class="art-section__label">Character Mapping <span class="art-section__hint"> (0 = lightest)</span></p>
+        <div class="art-control" data-only="teletype">
+          <label for="ramp">Ramp</label>
+          <select class="art-select" id="ramp"></select>
+        </div>
+        <div class="art-mapping-controls">
+          <button class="art-btn art-btn--small" id="level-add">+ Level</button>
+          <button class="art-btn art-btn--small" id="level-remove">- Level</button>
+          <span class="art-val" id="levels"></span>
+          <label class="art-check u-push-right">
+            <input type="checkbox" id="invert"> Invert
+          </label>
+        </div>
+        <canvas class="art-gradient" id="gradient" width="240" height="32"></canvas>
+        <div class="art-mapping-table" id="mapping"></div>
+        <p class="art-note" data-only="teletype">Only characters the Teletype can print are accepted.</p>
+        <label class="art-check u-gap-top" data-only="typewriter">
+          <input type="checkbox" id="fillSpaces">
+          Replace spaces with&nbsp;
+          <input class="art-fill-char" id="fillChar" maxlength="2">
+        </label>
+      </div>
+
+      <!-- Guide encoding (typewriter) -->
+      <div class="art-section" data-only="typewriter">
+        <p class="art-section__label">Guide Encoding</p>
+        <label class="art-check">
+          <input type="checkbox" id="runEncode">
+          Encode letter runs (4+) · sep&nbsp;
+          <input class="art-fill-char" id="runSep" maxlength="2" placeholder="-">
+        </label>
+        <p class="art-section__label u-gap-top">Empty Space Display</p>
+        <label class="art-check">
+          <input type="checkbox" id="spaceFirstOnly">
+          First content line <span class="art-section__hint">(margin to first character)</span>
+        </label>
+        <label class="art-check">
+          <input type="checkbox" id="spaceOutside"> Count outside spaces (margin ↔ image)
+        </label>
+        <label class="art-check">
+          <input type="checkbox" id="spaceInside"> Count inside spaces (within image)
+        </label>
+        <div id="space-options" hidden>
+          <div class="art-row u-gap-top-sm">
+            <div class="art-control">
+              <label for="spaceStart">Start</label>
+              <input class="art-mapping-input" id="spaceStart" maxlength="2" placeholder="|">
+            </div>
+            <div class="art-control">
+              <label for="spaceInner">Inner</label>
+              <input class="art-mapping-input" id="spaceInner" maxlength="2" placeholder="-">
+            </div>
+            <div class="art-control">
+              <label for="spaceEnd">End</label>
+              <input class="art-mapping-input" id="spaceEnd" maxlength="2" placeholder="|">
+            </div>
+          </div>
+          <div class="art-control u-gap-top-sm">
+            <label for="spaceColor">Color <span class="art-val" id="spaceColor-val"></span></label>
+            <div class="art-color-row">
+              <input type="color" id="spaceColor" class="art-color-input">
+              <span class="art-section__hint">shown in preview &amp; PNG export</span>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <div class="art-actions">
+        <button class="art-btn art-btn--primary" id="export-txt">Export .txt</button>
+        <button class="art-btn art-btn--primary" id="export-png">Export PNG</button>
+        <button class="art-btn art-btn--ghost" id="reset">Reset</button>
+      </div>
+    </aside>
+
+    <!-- Preview -->
+    <div class="art-preview-col">
+      <div class="art-panel art-panel--info">
+        <div class="art-info-bar">
+          <div class="art-info-item">
+            <span class="art-info-label">Image</span>
+            <span class="art-info-val" id="info-chars">—</span>
+          </div>
+          <div class="art-info-item">
+            <span class="art-info-label">Physical</span>
+            <span class="art-info-val" id="info-inches">—</span>
+          </div>
+          <div class="art-info-item">
+            <span class="art-info-label">Spaces from margin</span>
+            <span class="art-info-val" id="info-start">—</span>
+          </div>
+          <div class="art-info-item">
+            <span class="art-info-label">Paper</span>
+            <span class="art-info-val" id="info-paper">—</span>
+          </div>
+          <div class="art-zoom">
+            <span class="art-info-label">Zoom</span>
+            <input type="range" id="zoom" min="0.1" max="3" step="0.05">
+            <span class="art-val" id="zoom-val"></span>
+          </div>
+        </div>
+        <p class="art-hint">
+          Click cell to select · ←/→ cycle · Type to replace · Del to clear · Esc to deselect
+        </p>
+      </div>
+      <div class="art-canvas-wrap" id="canvas-wrap">
+        <canvas class="art-canvas" id="preview"></canvas>
+      </div>
+    </div>
+  </div>
+
+  <div class="art-footer">
+    <div class="art-rule"></div>
+    <p class="art-footer-text">ARTyping, adapted for Teletype Station.</p>
+  </div>
+</div>
+</body>
+</html>

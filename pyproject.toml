@@ -10,8 +10,17 @@ readme = "README.md"
 requires-python = ">=3.11"
 dependencies = ["pyserial>=3.5"]
 
+[project.optional-dependencies]
+# "Print your photo": the web page and the job server.
+web = ["fastapi>=0.110", "uvicorn>=0.29"]
+# Needed only to run the web server's tests.
+test = ["httpx2>=2.18"]
+
 [project.scripts]
 ttystation = "ttystation.__main__:main"
 
 [tool.setuptools.packages.find]
 include = ["ttystation*"]
+
+[tool.setuptools.package-data]
+ttystation = ["web/*"]

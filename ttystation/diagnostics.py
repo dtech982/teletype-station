@@ -13,7 +13,7 @@ from pathlib import Path
 from typing import Callable
 
 from .baudot import printable_figures
-from .terminal import CHAR_TIME, Teletype
+from .terminal import CHAR_TIME, PrintStopped, Teletype
 
 FOX = "THE QUICK BROWN FOX JUMPED OVER THE LAZY DOG'S BACK 1234567890"
 
@@ -151,7 +151,17 @@ def run_diagnostics(tty: Teletype, config: dict, names: list[str], ask: bool = T
             print(f"\n[operator] {test.title}: {test.purpose}")
             tty.start_line()
             tty.line(f"TEST: {test.title}")
-            outcome = test.func(tty, ctx)
+            tty.stop.clear()
+            try:
+                outcome = test.func(tty, ctx)
+            except (PrintStopped, KeyboardInterrupt) as exc:
+                reason = exc.reason if isinstance(exc, PrintStopped) else "operator pressed Ctrl+C"
+                tty.recover()
+                print(f"\n[operator] STOPPED: {reason}. Remaining tests not run.")
+                writer.writerow([datetime.now().isoformat(timespec="seconds"), name, "STOPPED", reason, where])
+                fh.flush()
+                results.append((name, "STOPPED", reason))
+                break
             if outcome is None:
                 if ask:
                     answer = operator_input("[operator] printed correctly? (y/n/s=skip) ").strip().lower()

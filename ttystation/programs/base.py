@@ -14,9 +14,10 @@ class Program:
     key = "?"
     title = "UNNAMED PROGRAM"
 
-    def __init__(self, settings: dict, config: dict):
+    def __init__(self, settings: dict, config: dict, services: dict | None = None):
         self.settings = settings  # this program's section of config.toml
         self.config = config      # the whole config, if needed
+        self.services = services or {}  # shared objects from the station, e.g. the photo job board
 
     def run(self, tty: Teletype) -> None:
         raise NotImplementedError
