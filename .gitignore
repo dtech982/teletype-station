@@ -1,0 +1,8 @@
+config.toml
+logs/
+__pycache__/
+*.egg-info/
+.venv/
+venv/
+build/
+dist/

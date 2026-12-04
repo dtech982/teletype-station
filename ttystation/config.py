@@ -1,0 +1,98 @@
+"""Settings: built-in defaults, overridden by config.toml."""
+
+from __future__ import annotations
+
+import copy
+import os
+import tomllib
+from functools import partial
+from pathlib import Path
+
+from .baudot import AsciiCodec, BaudotCodec
+from .terminal import ConsoleLink, SerialLink, Teletype
+
+DEFAULTS: dict = {
+    "device": {
+        "mode": "sim",          # "sim" or "serial"
+        "port": "",             # e.g. "/dev/ttyUSB0" or "COM3"
+        "baud": 45.45,
+        "data_bits": 5,
+        "stop_bits": 1.5,
+        "protocol": "baudot",   # "baudot" (raw 5-bit codes) or "ascii" (box converts)
+        "echo_input": False,    # True only if typed keys do not print by themselves
+    },
+    "printer": {
+        "width": 72,
+        "code": "us",           # "us" or "ita2", match the machine's type box
+        "cr_fill": 1,           # extra LTRS codes after each CR LF
+        "unshift_on_space": False,
+        "sim_speed": 1.0,       # 1.0 is real speed in the simulator
+    },
+    "station": {
+        "name": "TELETYPE STATION",
+        "programs": ["news", "weather", "telegram"],
+        "log_dir": "logs",
+    },
+    "news": {
+        "items_per_page": 3,
+        "max_items": 12,
+        "show_summary": True,
+        "max_summary_chars": 300,
+        "timeout": 10,
+        "user_agent": "ttystation/0.1",
+        "feeds": [
+            {"name": "BBC WORLD NEWS", "url": "https://feeds.bbci.co.uk/news/world/rss.xml"},
+            {"name": "NPR NEWS", "url": "https://feeds.npr.org/1001/rss.xml"},
+        ],
+    },
+    "weather": {
+        "place": "SAN JOSE, CALIF.",
+        "latitude": 37.3382,
+        "longitude": -121.8863,
+        "periods": 3,
+        "timeout": 10,
+        "user_agent": "ttystation/0.1 (set a contact email here)",
+    },
+    "telegram": {},
+}
+
+
+def _merge(base: dict, override: dict) -> dict:
+    out = copy.deepcopy(base)
+    for key, value in override.items():
+        if isinstance(value, dict) and isinstance(out.get(key), dict):
+            out[key] = _merge(out[key], value)
+        else:
+            out[key] = value
+    return out
+
+
+def load_config(path: str | None = None) -> tuple[dict, Path | None]:
+    candidates = [path, os.environ.get("TTYSTATION_CONFIG"), "config.toml"]
+    for candidate in candidates:
+        if candidate and Path(candidate).is_file():
+            with open(candidate, "rb") as fh:
+                return _merge(DEFAULTS, tomllib.load(fh)), Path(candidate)
+        if candidate == path and path:
+            raise SystemExit(f"Config file not found: {path}")
+    return copy.deepcopy(DEFAULTS), None
+
+
+def build_teletype(config: dict, force_sim: bool = False, fast: bool = False) -> Teletype:
+    dev, prn = config["device"], config["printer"]
+    if dev["protocol"] == "baudot":
+        factory = partial(BaudotCodec, prn["code"], prn["unshift_on_space"])
+    elif dev["protocol"] == "ascii":
+        factory = partial(AsciiCodec, prn["code"])
+    else:
+        raise SystemExit(f"Unknown device.protocol {dev['protocol']!r}")
+
+    mode = "sim" if force_sim else dev["mode"]
+    if mode == "sim":
+        link = ConsoleLink(factory, speed=0 if fast else prn["sim_speed"])
+    elif mode == "serial":
+        link = SerialLink(dev["port"], dev["baud"], dev["data_bits"], dev["stop_bits"])
+    else:
+        raise SystemExit(f"Unknown device.mode {mode!r}")
+    return Teletype(link, factory, width=prn["width"], cr_fill=prn["cr_fill"],
+                    echo_input=dev["echo_input"])

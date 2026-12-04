@@ -1,0 +1,160 @@
+# Teletype Station
+
+Interactive menu software and maintenance diagnostics for antique 5-level
+Baudot Teletype machines (Model 14, 15, 28 class, 60 WPM, 45.45 baud).
+
+A visitor picks an option on the Teletype keyboard and the machine prints the
+result: wire news, a weather report, or a telegram they compose. Everything
+runs in an on-screen simulator, so the software can be developed and
+demonstrated before a machine is connected.
+
+```
+------------------------------------------------------------------------
+TELETYPE STATION
+FRI DEC 4 2026 1:41 AM
+------------------------------------------------------------------------
+
+  N  LATEST NEWS
+  W  WEATHER REPORT
+  T  SEND A TELEGRAM
+TYPE A LETTER, THEN CAR RET.
+SELECTION:
+```
+
+## Quick start (simulator)
+
+Requires Python 3.11 or newer. Works on Windows, macOS and Linux.
+
+```
+git clone https://github.com/<you>/teletype-station.git
+cd teletype-station
+python -m venv .venv
+.venv\Scripts\activate          # Windows
+source .venv/bin/activate       # macOS / Linux
+pip install -e .
+
+ttystation --sim                # real speed, about 6 characters per second
+ttystation --sim --fast         # instant output for development
+```
+
+Press Ctrl+C to stop. The simulator sends every character through the same
+Baudot encoder the real machine uses and decodes it for the screen, so the
+screen shows exactly what the machine would print, including characters that
+were replaced or dropped.
+
+## Connecting a Teletype
+
+1. Plug in the converter and run `ttystation ports` to find its port.
+2. Copy `config.example.toml` to `config.toml`. Set `mode = "serial"` and `port`.
+3. Run the diagnostics before anything else (below).
+4. Run `ttystation` to start the menu.
+
+`config.toml` is ignored by git, so each laptop keeps its own port setting.
+
+## Diagnostics
+
+```
+ttystation diag                    # all tests, operator confirms each one
+ttystation diag --tests ryry,fox   # selected tests
+ttystation diag --auto             # print everything, no questions
+ttystation diag --list
+```
+
+Patterns print on the Teletype. Questions appear on the laptop, so a machine
+that is misprinting can still be tested. Every result is appended to
+`logs/maintenance_log.csv` with a timestamp, which gives a running service
+record.
+
+| Test | Checks |
+|---|---|
+| ryry | Alternating bit patterns; standard check for selector range adjustment |
+| fox | Every letter and digit |
+| letters, figures | Each shift case on its own |
+| shift | Letters/figures shift on every character |
+| carriage | Full line width and return to the left margin |
+| linefeed | Line spacing |
+| bell | Signal bell |
+| keyboard | Operator types a line; it is compared with the original and differences listed |
+| timing | Characters per second through the link |
+
+## Other commands
+
+```
+ttystation print "HELLO FROM 1936"
+echo "some text" | ttystation print
+```
+
+## Configuration
+
+See `config.example.toml`. The settings most likely to need changes:
+
+- `device.protocol`: `"baudot"` sends raw 5-bit codes. Use `"ascii"` if the
+  converter accepts ASCII and does the conversion itself.
+- `printer.code`: `"us"` or `"ita2"`. Must match the machine's type box.
+  Check with the `figures` test.
+- `printer.cr_fill`: raise to 2 if the first character of a line smears
+  because the carriage has not finished returning.
+- `device.echo_input`: leave `false` when the keyboard prints its own
+  characters (normal on a single loop). Set `true` if typed text does not
+  appear on paper.
+
+## Adding a menu program
+
+1. Create `ttystation/programs/myprogram.py`:
+
+   ```python
+   from .base import Program
+
+   class MyProgram(Program):
+       key = "Q"
+       title = "QUOTE OF THE DAY"
+
+       def run(self, tty):
+           tty.paragraph("ANY TEXT. IT IS UPPERCASED, CLEANED AND WRAPPED.")
+           answer = tty.read_line("ANOTHER? Y OR N: ")
+   ```
+
+2. Add it to `REGISTRY` in `ttystation/programs/__init__.py`.
+3. Add its name to `station.programs` in the config. Its settings come from a
+   `[myprogram]` section.
+
+Use letters for menu keys. Digits on a Teletype keyboard need the FIGS key
+first, which visitors will not know to press.
+
+## Layout
+
+```
+ttystation/
+  baudot.py       Baudot code tables, encoder and decoder
+  text.py         Cleaning modern text for the machine
+  terminal.py     Teletype class, simulator link, serial link
+  config.py       Defaults and config.toml loading
+  station.py      Visitor menu loop
+  diagnostics.py  Maintenance tests and log
+  programs/       News, weather, telegram
+tests/            python -m unittest
+```
+
+## Hardware notes and open questions
+
+Written for the ttyloopdriver board (60 mA loop, USB powered). Things to
+confirm when the machine is connected:
+
+- **Host interface.** The defaults assume the board appears as a USB serial
+  port taking 5-bit codes at 45 baud, 1.5 stop bits. If it expects something
+  else, only `[device]` settings or `SerialLink` in `terminal.py` should need
+  to change.
+- **Keyboard input.** Whether the board passes keyboard signals back to the
+  computer. Without this, the menu needs another input device.
+- **Loop echo.** On a single loop the computer may receive its own output.
+  Input is cleared before each prompt to handle this.
+- **One-line input.** A Model 15 does not return the carriage at the end of a
+  line by itself, so visitor answers are limited to one line.
+- **Safety.** The board produces 120 V pulses. Keep loop wiring enclosed and
+  out of reach in a public setting.
+
+## Tests
+
+```
+python -m unittest -v
+```

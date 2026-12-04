@@ -1,0 +1,48 @@
+# Copy this file to config.toml and edit. config.toml is not committed to git,
+# so each laptop keeps its own port and settings.
+# Anything left out uses the built-in default.
+
+[device]
+mode = "sim"            # "sim" shows output on screen; "serial" drives the Teletype
+port = ""               # Linux "/dev/ttyUSB0" or "/dev/ttyACM0", Windows "COM3", Mac "/dev/cu.usbserial-XXXX"
+                        # run `ttystation ports` to find it
+baud = 45.45            # 60 WPM machines; sent to the port as 45
+data_bits = 5
+stop_bits = 1.5
+protocol = "baudot"     # "baudot" = send raw 5-bit codes; "ascii" = the box converts ASCII itself
+echo_input = false      # leave false if typed keys print by themselves (normal on one loop)
+
+[printer]
+width = 72              # characters per line
+code = "us"             # "us" or "ita2"; must match the type box on the machine
+cr_fill = 1             # extra LTRS codes after CR LF; raise if the first letter of a line smears
+unshift_on_space = false
+sim_speed = 1.0         # simulator only: 1.0 is real speed, 2.0 twice as fast, 0 instant
+
+[station]
+name = "TELETYPE STATION"
+programs = ["news", "weather", "telegram"]   # menu order
+log_dir = "logs"
+
+[news]
+items_per_page = 3
+max_items = 12
+show_summary = true
+max_summary_chars = 300
+timeout = 10
+
+[[news.feeds]]
+name = "BBC WORLD NEWS"
+url = "https://feeds.bbci.co.uk/news/world/rss.xml"
+
+[[news.feeds]]
+name = "NPR NEWS"
+url = "https://feeds.npr.org/1001/rss.xml"
+
+[weather]
+place = "SAN JOSE, CALIF."
+latitude = 37.3382
+longitude = -121.8863
+periods = 3
+# The weather service asks for a contact in the User-Agent.
+user_agent = "ttystation/0.1 (you@example.com)"
