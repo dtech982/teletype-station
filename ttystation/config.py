@@ -149,32 +149,53 @@ def _merge(base: dict, override: dict) -> dict:
     return out
 
 
-def load_config(path: str | None = None) -> tuple[dict, Path | None]:
+def _read_toml(path: Path, fix: str) -> dict:
+    try:
+        with open(path, "rb") as fh:
+            return tomllib.load(fh)
+    except tomllib.TOMLDecodeError as exc:
+        raise SystemExit(f"{path} has a mistake in it: {exc}.\n{fix}") from None
+
+
+def _checked(raw: dict, path: Path, problems: list) -> dict:
+    """Check settings; stop on errors, keep warnings for the caller to show."""
+    from .configcheck import check, report
+    found = check(raw, DEFAULTS)
+    errors = [p for p in found if p.level == "error"]
+    if errors:
+        raise SystemExit("Please fix these settings, then try again.\n" + report(found, str(path)))
+    problems.extend(f"{path}: {p}" for p in found)
+    return raw
+
+
+def load_config(path: str | None = None, fallback: bool = True) -> tuple[dict, Path | None]:
     """Defaults, then config.toml, then calibration.toml (the measured
-    settings for the connected machine) on top."""
-    config, found = copy.deepcopy(DEFAULTS), None
-    for candidate in [path, os.environ.get("TTYSTATION_CONFIG"), "config.toml"]:
+    settings for the connected machine) on top. config["problems"] lists
+    warnings, e.g. misspelled settings."""
+    config, found, problems = copy.deepcopy(DEFAULTS), None, []
+    # fallback=False: only the file named, or the defaults (setup writing a new file)
+    candidates = [path, os.environ.get("TTYSTATION_CONFIG"), "config.toml"] if fallback else [path]
+    for candidate in candidates:
         if candidate and Path(candidate).is_file():
-            with open(candidate, "rb") as fh:
-                config, found = _merge(DEFAULTS, tomllib.load(fh)), Path(candidate)
+            found = Path(candidate)
+            raw = _read_toml(found, "Compare it with config.example.toml. ttystation setup can start a fresh one.")
+            config = _merge(DEFAULTS, _checked(raw, found, problems))
             break
         if candidate == path and path:
             raise SystemExit(f"Config file not found: {path}")
-    return apply_calibration(config, found), found
+    config = apply_calibration(config, found, problems)
+    config["problems"] = problems
+    return config, found
 
 
-def apply_calibration(config: dict, config_path: Path | None) -> dict:
+def apply_calibration(config: dict, config_path: Path | None, problems: list | None = None) -> dict:
     from .calibration import calibration_path
     cal = calibration_path(config, config_path)
     config["calibration"] = {}
     if cal.is_file():
-        try:
-            with open(cal, "rb") as fh:
-                data = tomllib.load(fh)
-        except tomllib.TOMLDecodeError as exc:
-            raise SystemExit(f"{cal} is damaged ({exc}). Delete it and run: ttystation calibrate")
+        data = _read_toml(cal, "Delete it and run: ttystation calibrate")
         meta = data.pop("calibration", {})
-        config = _merge(config, data)
+        config = _merge(config, _checked(data, cal, problems if problems is not None else []))
         config["calibration"] = {**meta, "file": str(cal)}
     return config
 

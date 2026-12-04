@@ -9,3 +9,6 @@ dist/
 calibration.toml
 .DS_Store
 cache/
+.setup-progress.json
+*.bak
+*.broken

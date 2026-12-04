@@ -461,12 +461,14 @@ class Calibration:
 
     # Running -----------------------------------------------------------
 
-    def run(self, names: list[str]) -> bool:
-        """Run the steps. Returns True if settings were saved."""
-        self.say(SAFETY)
+    def run(self, names: list[str], safety: bool = True) -> bool:
+        """Run the steps. Returns True if settings were saved. safety=False
+        skips the checklist when the caller (setup) has already shown it."""
+        if safety:
+            self.say(SAFETY)
         if self.sim:
             self.say("\nSimulator: nothing is measured. Use this to see how calibration goes.")
-        if not self.choose("Ready? [y]es [n]o:", {"y": True, "n": False}):
+        if safety and not self.choose("Ready? [y]es [n]o:", {"y": True, "n": False}):
             return False
         try:
             for name in names:

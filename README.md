@@ -41,7 +41,7 @@ grouping is set by `station.menu` in the config.
 Requires Python 3.11 or newer. Works on Windows, macOS and Linux.
 
 ```
-git clone https://github.com/<you>/teletype-station.git
+git clone https://github.com/dtech982/teletype-station.git
 cd teletype-station
 python -m venv .venv
 .venv\Scripts\activate          # Windows
@@ -181,12 +181,53 @@ python -m ttystation.relay_server --port 3000 --token TEST
 
 ## Connecting a Teletype
 
-1. Plug in the converter and run `ttystation ports` to find its port.
-2. Copy `config.example.toml` to `config.toml`. Set `mode = "serial"` and `port`.
-3. Run `ttystation calibrate` (below). It measures the machine and saves
-   settings for it.
-4. Run the diagnostics (below) to check the machine prints well.
-5. Run `ttystation` to start the menu.
+```
+ttystation setup
+```
+
+Setup walks through everything in plain language, one step at a time:
+
+1. Checks the software is complete.
+2. Shows the safety checklist.
+3. Finds the interface's port. You unplug it and plug it back in, and the port
+   that appears is the one.
+4. Asks for the station name, the town for the weather, the Wi-Fi name and the
+   relay token (all optional).
+5. Writes `config.toml`. Comments in an existing file are kept, and the
+   previous version is saved as `config.toml.bak`.
+6. Runs calibration (below).
+7. Prints a test line with the saved settings.
+8. Runs doctor, prints a STATION READY sheet, and offers to start.
+
+If setup is interrupted (Ctrl+C), run it again to continue where it stopped.
+Without a machine, it sets up the simulator instead.
+
+To set up by hand instead: run `ttystation ports`, copy `config.example.toml`
+to `config.toml`, set `mode = "serial"` and `port`, then run
+`ttystation calibrate`, the diagnostics, and `ttystation`.
+
+## Checking everything: doctor
+
+```
+ttystation doctor             # everything
+ttystation doctor --offline   # skip the internet checks
+```
+
+It checks, in plain language, with the fix for anything wrong:
+- **Software:** the Python version and the required packages.
+- **Settings:** misspelled or invalid settings.
+- **Machine:** whether the port is present and free, and whether it is
+  calibrated.
+- **This computer:** writable folders, and whether the photo page's port is
+  free.
+- **Internet:** the news wires, the weather service and the photo relay.
+
+Run it first when something is wrong.
+
+Settings are also checked every time the station starts. A misspelled setting
+gets a warning with a suggestion (`printer.widht: not a known setting... Did
+you mean printer.width?`). A value of the wrong kind, such as `width = "wide"`,
+stops the station with a message naming the setting.
 
 `config.toml` and `calibration.toml` are ignored by git, so each laptop keeps
 its own port and machine settings.
@@ -313,6 +354,11 @@ ttystation/
   diagnostics.py  Maintenance tests and log
   calibration.py  Measures the machine, writes calibration.toml
   net.py          Downloads with a firm time limit
+  wizard.py       ttystation setup
+  doctor.py       ttystation doctor
+  configcheck.py  Checks settings for misspellings and wrong values
+  tomledit.py     Changes config.toml values, keeping comments
+  ports.py        Finding and opening the interface's serial port
   jobs.py         Photo pairing codes, job validation
   webserver.py    Photo web page and job API (optional web extra)
   relay_server.py The hosted relay (Vercel Functions in api/ use it)
