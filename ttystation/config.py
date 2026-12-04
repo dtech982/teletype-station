@@ -45,6 +45,7 @@ DEFAULTS: dict = {
             {"key": "G", "title": "GAMES", "programs": ["hangman", "guess"]},
         ],
         "submenu_timeout": 120, # seconds a submenu waits before going back
+        "calibration_file": "calibration.toml",  # written by `ttystation calibrate`
         "log_dir": "logs",
     },
     "news": {
@@ -129,14 +130,33 @@ def _merge(base: dict, override: dict) -> dict:
 
 
 def load_config(path: str | None = None) -> tuple[dict, Path | None]:
-    candidates = [path, os.environ.get("TTYSTATION_CONFIG"), "config.toml"]
-    for candidate in candidates:
+    """Defaults, then config.toml, then calibration.toml (the measured
+    settings for the connected machine) on top."""
+    config, found = copy.deepcopy(DEFAULTS), None
+    for candidate in [path, os.environ.get("TTYSTATION_CONFIG"), "config.toml"]:
         if candidate and Path(candidate).is_file():
             with open(candidate, "rb") as fh:
-                return _merge(DEFAULTS, tomllib.load(fh)), Path(candidate)
+                config, found = _merge(DEFAULTS, tomllib.load(fh)), Path(candidate)
+            break
         if candidate == path and path:
             raise SystemExit(f"Config file not found: {path}")
-    return copy.deepcopy(DEFAULTS), None
+    return apply_calibration(config, found), found
+
+
+def apply_calibration(config: dict, config_path: Path | None) -> dict:
+    from .calibration import calibration_path
+    cal = calibration_path(config, config_path)
+    config["calibration"] = {}
+    if cal.is_file():
+        try:
+            with open(cal, "rb") as fh:
+                data = tomllib.load(fh)
+        except tomllib.TOMLDecodeError as exc:
+            raise SystemExit(f"{cal} is damaged ({exc}). Delete it and run: ttystation calibrate")
+        meta = data.pop("calibration", {})
+        config = _merge(config, data)
+        config["calibration"] = {**meta, "file": str(cal)}
+    return config
 
 
 def build_teletype(config: dict, force_sim: bool = False, fast: bool = False) -> Teletype:

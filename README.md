@@ -144,10 +144,51 @@ python -m ttystation.relay_server --port 3000 --token TEST
 
 1. Plug in the converter and run `ttystation ports` to find its port.
 2. Copy `config.example.toml` to `config.toml`. Set `mode = "serial"` and `port`.
-3. Run the diagnostics before anything else (below).
-4. Run `ttystation` to start the menu.
+3. Run `ttystation calibrate` (below). It measures the machine and saves
+   settings for it.
+4. Run the diagnostics (below) to check the machine prints well.
+5. Run `ttystation` to start the menu.
 
-`config.toml` is ignored by git, so each laptop keeps its own port setting.
+`config.toml` and `calibration.toml` are ignored by git, so each laptop keeps
+its own port and machine settings.
+
+## Calibration
+
+Run this when connecting a machine for the first time, after connecting a
+different one, or after adjustments. Patterns print on the Teletype and the
+questions appear on the laptop.
+
+```
+ttystation calibrate                        # every step
+ttystation calibrate --steps width,crfill   # only some; earlier results are kept
+ttystation calibrate --list
+```
+
+It starts with a safety checklist. The loop current and the selector magnet
+wiring must match, and the software cannot check that. Ctrl+C stops at any
+time.
+
+| Step | What happens | Sets |
+|---|---|---|
+| model | Asks for the model on the nameplate. The machine cannot report it. Stops for 8-level ASCII models (33, 35 and similar) | `about.model`, `about.year` |
+| speed | Prints at 60, 66, 75 and 100 WPM until you say one is clean | `device.baud` |
+| unshift | Figures separated by spaces: do they stay figures? | `printer.unshift_on_space` |
+| typebox | Prints figures that differ between US and international type boxes | `printer.code` |
+| width | Numbered ruler; you enter the last clean column | `printer.width` |
+| crfill | Lines with 0 to 3 pause codes after a carriage return; you pick the first clean one | `printer.cr_fill` |
+| keyboard | Press A, then FIGS 5, then type a full row of E's. Shows the codes received, and asks whether your typing printed by itself | `device.echo_input` |
+| break | Press BREAK; if the computer sees it, BREAK stops printouts | `device.stop_on_break` |
+| feed | Numbered lines; you say which is above the tear bar | `feed_lines` for banner, name and photo |
+
+Results are saved to `calibration.toml` next to `config.toml`, and loaded on
+top of it:
+- Your own settings and comments are never rewritten.
+- To undo the calibration, delete the file.
+- At the end, the machine prints a short record of the new settings.
+- Each step's result is added to `logs/maintenance_log.csv`.
+
+When the station starts on a serial port that has no calibration, or a
+different port from the one calibrated, it prints a reminder on the laptop.
 
 ## Diagnostics
 
@@ -231,6 +272,7 @@ ttystation/
   config.py       Defaults and config.toml loading
   station.py      Visitor menu loop
   diagnostics.py  Maintenance tests and log
+  calibration.py  Measures the machine, writes calibration.toml
   jobs.py         Photo pairing codes, job validation
   webserver.py    Photo web page and job API (optional web extra)
   relay_server.py The hosted relay (Vercel Functions in api/ use it)
