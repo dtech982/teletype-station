@@ -38,6 +38,7 @@ menu = [
 submenu_timeout = 120   # seconds a submenu waits for a choice before going back
 calibration_file = "calibration.toml"   # written by `ttystation calibrate`, loaded on top of this file
 log_dir = "logs"
+cache_dir = "cache"     # saved news, for when the internet is down
 
 [about]
 model = ""              # e.g. "MODEL 15" prints "THIS MACHINE IS A TELETYPE MODEL 15."
@@ -55,19 +56,41 @@ attention = 1           # the visitor must act, e.g. the photo address changed
 long_seconds = 60       # after printing this long, a prompt rings once (news, about)
 
 [news]
-items_per_page = 3
-max_items = 12
-show_summary = true
-max_summary_chars = 300
-timeout = 10
+headlines_first = true  # lettered headlines; the visitor types a letter to read a story
+headlines_per_page = 6
+items_per_page = 3      # with headlines_first = false: full stories per page
+max_items = 12          # at most 12 with headlines_first (letters A to L)
+show_summary = true     # with headlines_first = false: print summaries too
+max_summary_chars = 500
+timeout = 10            # seconds; a slow or dead connection gives up after this
+saved_hours = 24        # wire down: print the last news received, if this recent
+idle_timeout = 300
 
+# Wires visitors choose from; any RSS or Atom feed works. One per subject keeps
+# the choice simple. These four were picked for careful reporting, frequent
+# updates, and topics that do not repeat each other.
 [[news.feeds]]
-name = "BBC WORLD NEWS"
+name = "WORLD NEWS - BBC"
 url = "https://feeds.bbci.co.uk/news/world/rss.xml"
 
 [[news.feeds]]
-name = "NPR NEWS"
+name = "UNITED STATES NEWS - NPR"
 url = "https://feeds.npr.org/1001/rss.xml"
+
+[[news.feeds]]
+name = "SCIENCE AND NATURE - BBC"
+url = "https://feeds.bbci.co.uk/news/science_and_environment/rss.xml"
+
+[[news.feeds]]
+name = "HISTORY AND CULTURE - SMITHSONIAN"
+url = "https://www.smithsonianmag.com/rss/latest_articles/"
+
+# Also tested and working (December 2026), to swap in:
+#   SPACE - NASA            https://www.nasa.gov/news-release/feed/
+#   UNITED STATES - PBS     https://www.pbs.org/newshour/feeds/rss/headlines
+#   WORLD - THE GUARDIAN    https://www.theguardian.com/world/rss
+#   TECHNOLOGY - BBC        https://feeds.bbci.co.uk/news/technology/rss.xml
+#     (often repeats BBC World's stories)
 
 [weather]
 place = "SAN JOSE, CALIF."
@@ -76,6 +99,9 @@ longitude = -121.8863
 periods = 3
 # The weather service asks for a contact in the User-Agent.
 user_agent = "ttystation/0.1 (you@example.com)"
+
+[telegram]
+idle_timeout = 300      # seconds without an answer before the telegram is cancelled
 
 [hangman]
 max_misses = 6

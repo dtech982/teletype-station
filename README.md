@@ -57,6 +57,28 @@ Baudot encoder the real machine uses and decodes it for the screen, so the
 screen shows exactly what the machine would print, including characters that
 were replaced or dropped.
 
+## News and weather
+
+Both need the internet. They are downloaded when a visitor asks, with a firm
+limit (`news.timeout`, `weather.timeout`, 10 seconds). The limit includes
+looking up the site's address, so a bad connection cannot stall the machine.
+
+News comes from RSS or Atom feeds. Visitors choose one of four wires:
+world news (BBC), United States news (NPR), science and nature (BBC), and
+history and culture (Smithsonian). These sources were chosen because they
+report carefully and update often, and because their topics rarely overlap. The machine
+prints a page of lettered headlines, and the visitor types a letter to read
+that story or M for more headlines. Set `news.headlines_first = false` to
+print whole stories a page at a time instead.
+
+Every download is saved in `cache/`. If the wire is down, the visitor gets the
+last news received, dated with the time it arrived, as long as it is less than
+`news.saved_hours` (24) old. Weather is not saved, because an old forecast
+would be misleading.
+
+`config.example.toml` lists other tested feeds that can be swapped in, such
+as NASA or PBS NewsHour.
+
 ## The bell
 
 The bell rings only when a visitor should look up. Short printouts such as the
@@ -290,6 +312,7 @@ ttystation/
   station.py      Visitor menu loop
   diagnostics.py  Maintenance tests and log
   calibration.py  Measures the machine, writes calibration.toml
+  net.py          Downloads with a firm time limit
   jobs.py         Photo pairing codes, job validation
   webserver.py    Photo web page and job API (optional web extra)
   relay_server.py The hosted relay (Vercel Functions in api/ use it)

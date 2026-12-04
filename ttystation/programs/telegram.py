@@ -21,9 +21,17 @@ class TelegramProgram(Program):
 
     def run(self, tty: Teletype) -> None:
         tty.line("TYPE EACH ANSWER ON ONE LINE, THEN CAR RET.")
-        to = tty.read_line("TO: ")
-        message = tty.read_line("MESSAGE: ")
-        sender = tty.read_line("FROM: ")
+        # A visitor who walks away must not leave the station stuck here.
+        timeout = self.settings.get("idle_timeout", 300)
+        to = tty.read_line("TO: ", timeout=timeout)
+        if to is None:
+            tty.line("NO ANSWER. TELEGRAM CANCELLED.")
+            return
+        message = tty.read_line("MESSAGE: ", timeout=timeout)
+        if message is None:
+            tty.line("NO ANSWER. TELEGRAM CANCELLED.")
+            return
+        sender = tty.read_line("FROM: ", timeout=timeout)
         if not message:
             tty.line("NO MESSAGE. TELEGRAM CANCELLED.")
             return

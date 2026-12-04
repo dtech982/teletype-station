@@ -426,3 +426,21 @@ class BellTests(unittest.TestCase):
                      {"station": {"name": "T"}, "printer": {"code": "us"}}).run(tty)
             self.assertTrue(BaudotCodec().decode(bytes(link.sent)).rstrip("\r\n").endswith("\a\a"),
                             program.__name__)
+
+
+class TelegramTests(unittest.TestCase):
+    def run_telegram(self, typed, timeout=0.2):
+        from ttystation.programs.telegram import TelegramProgram
+        link = KeyboardLink(typed)
+        tty = Teletype(link, partial(BaudotCodec))
+        TelegramProgram({"idle_timeout": timeout}, {"station": {"name": "T"}}).run(tty)
+        return BaudotCodec().decode(bytes(link.sent))
+
+    def test_walking_away_cancels(self):
+        out = self.run_telegram(["MOM"])  # no message typed
+        self.assertIn("NO ANSWER. TELEGRAM CANCELLED.", out)
+        self.assertNotIn("FROM:", out)
+
+    def test_complete_telegram_prints(self):
+        out = self.run_telegram(["MOM", "HOME SOON.", "ADA"], timeout=5)
+        self.assertIn("HOME SOON STOP", out)
