@@ -4,7 +4,7 @@ Interactive menu software and maintenance diagnostics for antique 5-level
 Baudot Teletype machines (Model 14, 15, 28 class, 60 WPM, 45.45 baud).
 
 A visitor picks an option on the Teletype keyboard and the machine prints the
-result: wire news, a weather report, a telegram they compose, their photo
+result: a short introduction to the machine, wire news, a weather report, a telegram they compose, their photo
 as character art, a game
 (hangman, or the machine guessing a number they think of), their name as a
 block-letter banner to tear off and keep, or their name in Baudot code with an
@@ -18,17 +18,23 @@ TELETYPE STATION
 FRI DEC 4 2026 1:41 AM
 ------------------------------------------------------------------------
 
-  N  LATEST NEWS
-  W  WEATHER REPORT
+  A  ABOUT THIS MACHINE
+  N  NEWS AND WEATHER
   T  SEND A TELEGRAM
-  P  PRINT YOUR PHOTO
+  P  PRINT SOMETHING TO TAKE HOME
+  G  GAMES
+TYPE A LETTER, THEN CAR RET.
+SELECTION: G
+
+GAMES
   H  HANGMAN
   G  THE MACHINE GUESSES YOUR NUMBER
-  B  YOUR NAME IN BIG LETTERS
-  C  YOUR NAME IN TELETYPE CODE
-TYPE A LETTER, THEN CAR RET.
+TYPE A LETTER, OR JUST CAR RET. FOR THE MAIN MENU.
 SELECTION:
 ```
+
+Related programs share a submenu so the main menu prints quickly. The
+grouping is set by `station.menu` in the config.
 
 ## Quick start (simulator)
 
@@ -207,10 +213,12 @@ See `config.example.toml`. The settings most likely to need changes:
    ```
 
 2. Add it to `REGISTRY` in `ttystation/programs/__init__.py`.
-3. Add its name to `station.programs` in the config. Its settings come from a
+3. Add its name to `station.programs` in the config, and to `station.menu`
+   (on its own, or inside a submenu). Its settings come from a
    `[myprogram]` section.
 
-Use letters for menu keys. Digits on a Teletype keyboard need the FIGS key
+Keys must differ within one menu; a program inside a submenu may share a
+letter with a main menu entry. Use letters for menu keys. Digits on a Teletype keyboard need the FIGS key
 first, which visitors will not know to press.
 
 ## Layout
@@ -229,7 +237,7 @@ ttystation/
   relay_client.py Station side of the relay, Wi-Fi fallback
   ratelimit.py    Per-visitor limits, shared by both servers
   web/            The photo page: HTML, CSS, JS
-  programs/       News, weather, telegram, photo, games, name banner, name in Baudot
+  programs/       About, news, weather, telegram, photo, games, name banner, name in Baudot
 tests/            python -m unittest
 ```
 

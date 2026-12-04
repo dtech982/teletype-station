@@ -31,7 +31,20 @@ DEFAULTS: dict = {
     },
     "station": {
         "name": "TELETYPE STATION",
-        "programs": ["news", "weather", "telegram", "photo", "hangman", "guess", "banner", "baudot"],
+        # Programs that are switched on. station.menu decides where they appear.
+        "programs": ["about", "news", "weather", "telegram", "photo", "hangman", "guess",
+                     "banner", "baudot"],
+        # Main menu, in order: a program name, or a submenu {key, title, programs}.
+        # Short menus print faster; a submenu of one program shows it directly.
+        "menu": [
+            "about",
+            {"key": "N", "title": "NEWS AND WEATHER", "programs": ["news", "weather"]},
+            "telegram",
+            {"key": "P", "title": "PRINT SOMETHING TO TAKE HOME",
+             "programs": ["photo", "banner", "baudot"]},
+            {"key": "G", "title": "GAMES", "programs": ["hangman", "guess"]},
+        ],
+        "submenu_timeout": 120, # seconds a submenu waits before going back
         "log_dir": "logs",
     },
     "news": {
@@ -53,6 +66,11 @@ DEFAULTS: dict = {
         "periods": 3,
         "timeout": 10,
         "user_agent": "ttystation/0.1 (set a contact email here)",
+    },
+    "about": {
+        "model": "",            # e.g. "MODEL 15"; adds "THIS MACHINE IS A TELETYPE MODEL 15."
+        "year": "",             # e.g. 1943
+        "paragraphs": [],       # your own text instead of the built-in introduction
     },
     "telegram": {},
     "hangman": {
