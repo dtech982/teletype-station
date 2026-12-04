@@ -168,23 +168,45 @@ def _checked(raw: dict, path: Path, problems: list) -> dict:
     return raw
 
 
+EXAMPLE = Path(__file__).resolve().parent / "config.example.toml"
+
+
+def station_home() -> Path:
+    """Where an installed station keeps config.toml, logs and saved news."""
+    return Path(os.environ.get("TTYSTATION_HOME") or Path.home() / "TeletypeStation")
+
+
+def default_config_path() -> Path:
+    """config.toml in the current folder if there is one, else in the home."""
+    local = Path("config.toml")
+    return local if local.is_file() else station_home() / "config.toml"
+
+
 def load_config(path: str | None = None, fallback: bool = True) -> tuple[dict, Path | None]:
     """Defaults, then config.toml, then calibration.toml (the measured
     settings for the connected machine) on top. config["problems"] lists
     warnings, e.g. misspelled settings."""
     config, found, problems = copy.deepcopy(DEFAULTS), None, []
     # fallback=False: only the file named, or the defaults (setup writing a new file)
-    candidates = [path, os.environ.get("TTYSTATION_CONFIG"), "config.toml"] if fallback else [path]
+    candidates = ([path, os.environ.get("TTYSTATION_CONFIG"), "config.toml", str(station_home() / "config.toml")]
+                  if fallback else [path])
     for candidate in candidates:
         if candidate and Path(candidate).is_file():
             found = Path(candidate)
-            raw = _read_toml(found, "Compare it with config.example.toml. ttystation setup can start a fresh one.")
+            raw = _read_toml(found, f"Compare it with {EXAMPLE}. ttystation setup can start a fresh one.")
             config = _merge(DEFAULTS, _checked(raw, found, problems))
             break
         if candidate == path and path:
             raise SystemExit(f"Config file not found: {path}")
     config = apply_calibration(config, found, problems)
     config["problems"] = problems
+    # Folders named relative to config.toml, so the station finds its logs and
+    # saved news wherever it is started from (for example as a service).
+    base = found.resolve().parent if found else Path.cwd()
+    for key in ("log_dir", "cache_dir"):
+        folder = Path(config["station"][key])
+        if not folder.is_absolute():
+            config["station"][key] = str(base / folder)
     return config, found
 
 

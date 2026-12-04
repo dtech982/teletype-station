@@ -23,4 +23,4 @@ ttystation = "ttystation.__main__:main"
 include = ["ttystation*"]
 
 [tool.setuptools.package-data]
-ttystation = ["web/*"]
+ttystation = ["web/*", "config.example.toml"]

@@ -1,6 +1,6 @@
-# Copy this file to config.toml and edit. config.toml is not committed to git,
-# so each laptop keeps its own port and settings.
-# Anything left out uses the built-in default.
+# Teletype station settings (config.toml). `ttystation setup` fills in the
+# main ones; edit the rest by hand. Anything left out uses the built-in default.
+# This file stays out of git, so each computer keeps its own port and settings.
 
 [device]
 mode = "sim"            # "sim" shows output on screen; "serial" drives the Teletype

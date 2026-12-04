@@ -36,7 +36,30 @@ SELECTION:
 Related programs share a submenu so the main menu prints quickly. The
 grouping is set by `station.menu` in the config.
 
-## Quick start (simulator)
+## Install
+
+On a Mac, Linux or Raspberry Pi, open Terminal and paste:
+
+```
+curl -LsSf https://teletype-station.vercel.app/install.sh | sh
+```
+
+On Windows, open PowerShell and paste:
+
+```
+powershell -ExecutionPolicy ByPass -c "irm https://teletype-station.vercel.app/install.ps1 | iex"
+```
+
+The installer:
+- installs uv, which brings its own Python, so no admin rights are needed
+- installs the station
+- creates the `TeletypeStation` folder in your home folder for settings,
+  logs and saved news
+- offers to start `ttystation setup`
+
+Run the same line again to update to the latest version.
+
+## Quick start for developers (simulator)
 
 Requires Python 3.11 or newer. Works on Windows, macOS and Linux.
 
@@ -76,7 +99,7 @@ last news received, dated with the time it arrived, as long as it is less than
 `news.saved_hours` (24) old. Weather is not saved, because an old forecast
 would be misleading.
 
-`config.example.toml` lists other tested feeds that can be swapped in, such
+`ttystation/config.example.toml` lists other tested feeds that can be swapped in, such
 as NASA or PBS NewsHour.
 
 ## The bell
@@ -202,9 +225,44 @@ Setup walks through everything in plain language, one step at a time:
 If setup is interrupted (Ctrl+C), run it again to continue where it stopped.
 Without a machine, it sets up the simulator instead.
 
-To set up by hand instead: run `ttystation ports`, copy `config.example.toml`
+To set up by hand instead: run `ttystation ports`, copy `ttystation/config.example.toml`
 to `config.toml`, set `mode = "serial"` and `port`, then run
 `ttystation calibrate`, the diagnostics, and `ttystation`.
+
+## Running unattended
+
+```
+ttystation service install     # start automatically from now on
+ttystation service status
+ttystation service uninstall
+```
+
+Once installed, the station starts by itself and keeps running without anyone
+at the computer.
+
+**If it stops:** it restarts by itself. This includes a pulled-out USB cable:
+the station tries again after 5, 10, 20, 40 and then every 60 seconds, and
+carries on once the cable is back.
+
+**Sleep:** the computer stays awake while the station runs.
+
+**When it starts:**
+
+| System | Starts |
+|---|---|
+| macOS | at login |
+| Linux, Raspberry Pi | at boot |
+| Windows | at login |
+
+On macOS and Windows, set the computer to log in automatically for a kiosk.
+On Linux, the installer says if one `sudo` command is needed to start before
+login.
+
+**Log:** messages go to `logs/service.log` in the station folder.
+
+**What it needs:** the service drives the real machine, so run setup with the
+Teletype connected first. The simulator needs a terminal window to show on,
+so the service is not available for it.
 
 ## Checking everything: doctor
 
@@ -305,7 +363,7 @@ echo "some text" | ttystation print
 
 ## Configuration
 
-See `config.example.toml`. The settings most likely to need changes:
+See `ttystation/config.example.toml`, which lists every setting. The settings most likely to need changes:
 
 - `device.protocol`: `"baudot"` sends raw 5-bit codes. Use `"ascii"` if the
   converter accepts ASCII and does the conversion itself.
@@ -359,6 +417,8 @@ ttystation/
   configcheck.py  Checks settings for misspellings and wrong values
   tomledit.py     Changes config.toml values, keeping comments
   ports.py        Finding and opening the interface's serial port
+  service.py      Unattended running: supervisor, and macOS/Linux/Windows services
+scripts/          One-line installers (also served at teletype-station.vercel.app)
   jobs.py         Photo pairing codes, job validation
   webserver.py    Photo web page and job API (optional web extra)
   relay_server.py The hosted relay (Vercel Functions in api/ use it)

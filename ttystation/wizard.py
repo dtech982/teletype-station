@@ -25,7 +25,7 @@ from typing import Callable
 
 from .baudot import BaudotCodec
 from .calibration import SAFETY
-from .config import load_config
+from .config import EXAMPLE, load_config
 from .ports import list_ports, port_problem
 from .terminal import Teletype
 from .text import sanitize, stamp
@@ -34,7 +34,6 @@ from .tomledit import update_toml
 STEPS = ["check", "safety", "port", "details", "save", "calibrate", "test", "ready"]
 MACHINE_ONLY = {"port", "calibrate", "test"}
 PLUG_WAIT = 10  # seconds to wait for a port to appear after plugging in
-EXAMPLE = Path(__file__).resolve().parent.parent / "config.example.toml"
 
 
 class SetupAbort(Exception):
@@ -259,6 +258,7 @@ class Setup:
         else:
             text = EXAMPLE.read_text() if EXAMPLE.is_file() else "# Teletype station settings\n"
             kept = ""
+            self.path.parent.mkdir(parents=True, exist_ok=True)
         if self.updates:
             text = update_toml(text, self.updates)
         self.path.write_text(text)

@@ -138,8 +138,12 @@ class SerialLink:
         # pyserial takes whole numbers; 45 instead of 45.45 is 1% off, which
         # the machine tolerates.
         # serial_for_url also accepts test ports such as "loop://".
-        self._ser = serial.serial_for_url(port, baudrate=int(round(baud)), bytesize=bytesize,
-                                          parity=serial.PARITY_NONE, stopbits=stopbits, timeout=0.25)
+        try:
+            self._ser = serial.serial_for_url(port, baudrate=int(round(baud)), bytesize=bytesize,
+                                              parity=serial.PARITY_NONE, stopbits=stopbits, timeout=0.25)
+        except serial.SerialException as exc:
+            from .ports import port_problem
+            raise SystemExit(port_problem(port, baud) or f"Could not open {port}: {exc}") from None
 
     def write(self, data: bytes) -> None:
         self._ser.write(data)
