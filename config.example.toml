@@ -23,8 +23,25 @@ sim_speed = 1.0         # simulator only: 1.0 is real speed, 2.0 twice as fast, 
 
 [station]
 name = "TELETYPE STATION"
-programs = ["news", "weather", "telegram", "photo", "hangman", "guess", "banner", "baudot"]   # menu order
+# Programs that are switched on. Remove a name to hide it.
+programs = ["about", "news", "weather", "telegram", "photo", "hangman", "guess", "banner", "baudot"]
+# Main menu, in order: a program name, or a submenu { key, title, programs }.
+# A short main menu prints faster. A submenu left with one program shows that
+# program directly; programs not listed here go at the end of the main menu.
+menu = [
+  "about",
+  { key = "N", title = "NEWS AND WEATHER", programs = ["news", "weather"] },
+  "telegram",
+  { key = "P", title = "PRINT SOMETHING TO TAKE HOME", programs = ["photo", "banner", "baudot"] },
+  { key = "G", title = "GAMES", programs = ["hangman", "guess"] },
+]
+submenu_timeout = 120   # seconds a submenu waits for a choice before going back
 log_dir = "logs"
+
+[about]
+model = ""              # e.g. "MODEL 15" prints "THIS MACHINE IS A TELETYPE MODEL 15."
+year = ""               # e.g. 1943 adds ", BUILT IN 1943"
+paragraphs = []         # your own introduction instead of the built-in one
 
 [news]
 items_per_page = 3

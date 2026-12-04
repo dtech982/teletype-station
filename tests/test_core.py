@@ -1,4 +1,6 @@
+import copy
 import unittest
+import unittest.mock
 from functools import partial
 
 from ttystation.baudot import CR, FIGS, LF, LTRS, BaudotCodec, code_for, printable_figures, pulses
@@ -271,3 +273,98 @@ class GameProgramTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class MenuTests(unittest.TestCase):
+    def setUp(self):
+        from ttystation.config import DEFAULTS
+        self.config = copy.deepcopy(DEFAULTS)
+
+    def build(self):
+        from ttystation.programs import build_menu, load_programs
+        programs = load_programs(self.config)
+        return programs, build_menu(self.config, programs)
+
+    def test_default_main_menu_is_short(self):
+        _, menu = self.build()
+        self.assertEqual([e.key for e in menu], ["A", "N", "T", "P", "G"])
+        games = menu[-1]
+        self.assertEqual(games.title, "GAMES")
+        self.assertEqual([p.key for p in games.items], ["H", "G"])
+
+    def test_one_program_left_in_a_category_shows_directly(self):
+        self.config["station"]["programs"] = ["about", "news", "hangman"]
+        _, menu = self.build()
+        self.assertEqual([(e.key, e.title) for e in menu],
+                         [("A", "ABOUT THIS MACHINE"), ("N", "LATEST NEWS"), ("H", "HANGMAN")])
+
+    def test_unlisted_programs_go_last(self):
+        self.config["station"]["menu"] = ["telegram"]
+        programs, menu = self.build()
+        self.assertEqual(menu[0].key, "T")
+        self.assertEqual(len(menu), len(programs))
+
+    def test_clashing_main_menu_keys_rejected(self):
+        self.config["station"]["menu"] = [
+            "hangman", {"key": "H", "title": "MORE", "programs": ["news", "weather"]}]
+        with self.assertRaises(SystemExit):
+            self.build()
+
+    def test_unknown_program_in_menu_rejected(self):
+        self.config["station"]["menu"] = ["nope"]
+        with self.assertRaises(SystemExit):
+            self.build()
+
+    def run_station(self, typed):
+        from ttystation.station import Station
+        programs, menu = self.build()
+        link = KeyboardLink(typed)
+        tty = Teletype(link, partial(BaudotCodec))
+        with self.assertRaises(EOFError):
+            with unittest.mock.patch.object(Station, "run_program", lambda s, p: tty.line(f"RAN {p.title}")):
+                original = tty.read_line
+
+                def read_line(*args, **kwargs):
+                    if not link.lines:
+                        raise EOFError
+                    return original(*args, **kwargs)
+                tty.read_line = read_line
+                Station(tty, self.config, programs, menu).run()
+        return BaudotCodec().decode(bytes(link.sent))
+
+    def test_submenu_runs_chosen_program(self):
+        out = self.run_station(["G", "H"])
+        self.assertIn("GAMES\r\n  H  HANGMAN", out)
+        self.assertIn("RAN HANGMAN", out)
+
+    def test_wrong_key_gets_short_hint_not_whole_menu(self):
+        out = self.run_station(["X"])
+        self.assertIn("NOT UNDERSTOOD. TYPE A, N, T, P OR G.", out)
+        self.assertEqual(out.count("ABOUT THIS MACHINE"), 1)
+
+    def test_blank_in_submenu_returns_to_main(self):
+        out = self.run_station(["P", "", "A"])
+        self.assertIn("PRINT YOUR PHOTO", out)
+        self.assertEqual(out.count("  A  ABOUT THIS MACHINE"), 3)  # start, back, after About
+        self.assertIn("RAN ABOUT THIS MACHINE", out)
+
+
+class AboutTests(unittest.TestCase):
+    def test_prints_introduction(self):
+        from ttystation.programs.about import AboutProgram
+        link = FakeLink()
+        AboutProgram({}, {}).run(Teletype(link, partial(BaudotCodec)))
+        out = BaudotCodec().decode(bytes(link.sent))
+        self.assertIn("THIS IS A TELETYPE", out)
+        self.assertTrue(all(len(row) <= 72 for row in out.split("\r\n")))
+
+    def test_machine_line_and_own_text(self):
+        from ttystation.programs.about import AboutProgram, machine_line
+        self.assertEqual(machine_line("MODEL 15", 1943), "THIS MACHINE IS A TELETYPE MODEL 15, BUILT IN 1943.")
+        self.assertEqual(machine_line("", 1943), "")
+        link = FakeLink()
+        AboutProgram({"paragraphs": ["hello there."], "model": "MODEL 28"}, {}).run(
+            Teletype(link, partial(BaudotCodec)))
+        out = BaudotCodec().decode(bytes(link.sent))
+        self.assertIn("HELLO THERE.", out)
+        self.assertIn("TELETYPE MODEL 28.", out)

@@ -131,10 +131,11 @@ def main(argv: list[str] | None = None) -> int:
 
     try:
         if args.command == "station":
-            from .programs import load_programs
+            from .programs import build_menu, load_programs
             from .station import Station
             services = _start_web(config, args)
-            Station(tty, config, load_programs(config, services)).run()
+            programs = load_programs(config, services)
+            Station(tty, config, programs, build_menu(config, programs)).run()
         elif args.command == "diag":
             from .diagnostics import TESTS, run_diagnostics
             names = [n.strip() for n in args.tests.split(",")] if args.tests else list(TESTS)
