@@ -21,6 +21,8 @@ from ttystation.terminal import PrintStopped, Teletype
 from .test_core import KeyboardLink
 
 STORIES = [Story(f"HEADLINE {chr(65 + i)}", f"SUMMARY OF STORY {chr(65 + i)}.") for i in range(9)]
+TWO_WIRES = [{"name": "TEST WIRE", "url": "https://example.test/rss"},
+             {"name": "OTHER WIRE", "url": "https://example.test/other"}]
 
 
 class NewsProgramTests(unittest.TestCase):
@@ -28,7 +30,7 @@ class NewsProgramTests(unittest.TestCase):
         self.config = copy.deepcopy(DEFAULTS)
         self.config["station"]["cache_dir"] = tempfile.mkdtemp()
         self.settings = self.config["news"]
-        self.settings["feeds"] = [{"name": "TEST WIRE", "url": "https://example.test/rss"}]
+        self.settings["feeds"] = list(TWO_WIRES)
 
     def run_news(self, typed, fetched=STORIES):
         link = KeyboardLink(typed)
@@ -41,39 +43,57 @@ class NewsProgramTests(unittest.TestCase):
             NewsProgram(self.settings, self.config).run(tty)
         return BaudotCodec().decode(bytes(link.sent)).replace("\r", "")
 
-    def test_headlines_then_chosen_story(self):
-        out = self.run_news(["B", ""])
-        self.assertIn("A  HEADLINE A\n", out)
-        self.assertIn("F  HEADLINE F\n", out)
-        self.assertNotIn("G  HEADLINE G", out)  # second page not asked for
-        self.assertIn("M FOR MORE HEADLINES", out)
-        self.assertIn("HEADLINE B\n  SUMMARY OF STORY B.", out)
-        self.assertNotIn("SUMMARY OF STORY A", out)
+    def test_six_full_stories_after_the_stop_hint(self):
+        out = self.run_news(["A"])
+        hint = out.index("PRESS ANY KEY TO STOP THE NEWS")
+        self.assertLess(hint, out.index("HEADLINE A\n  SUMMARY OF STORY A."))
+        self.assertIn("HEADLINE F\n  SUMMARY OF STORY F.", out)
+        self.assertNotIn("HEADLINE G", out)
+        self.assertNotIn("?", out.replace("\a", ""))  # no questions between stories
         self.assertTrue(out.rstrip().endswith("- 30 -"))
 
-    def test_more_headlines_and_wrong_letter(self):
-        out = self.run_news(["M", "H", "Z", ""])
-        self.assertIn("I  HEADLINE I", out)
-        self.assertIn("SUMMARY OF STORY H.", out)
-        self.assertIn("TYPE A LETTER FROM A TO I, OR JUST CAR RET.", out)
+    def test_a_key_stops_the_broadcast(self):
+        link = KeyboardLink(["A"])
+        sent_before_key = []
 
-    def test_no_answer_finishes(self):
-        self.settings["idle_timeout"] = 0.2
-        out = self.run_news([])
-        self.assertIn("- 30 -", out)
+        def read_waiting():  # the visitor presses a key once two stories are out
+            text = BaudotCodec().decode(bytes(link.sent))
+            if "SUMMARY OF STORY B." in text and not sent_before_key:
+                sent_before_key.append(len(link.sent))
+                return BaudotCodec().encode("Q")[-1:]
+            return b""
 
-    def test_full_pages_when_headlines_first_is_off(self):
-        self.settings.update(headlines_first=False, items_per_page=2)
-        out = self.run_news(["N"])
-        self.assertIn("HEADLINE A\n  SUMMARY OF STORY A.", out)
-        self.assertIn("MORE NEWS? Y OR N:", out)
-        self.assertNotIn("HEADLINE C", out)
+        link.read_waiting = read_waiting
+        tty = Teletype(link, partial(BaudotCodec))
+        with mock.patch.object(news, "fetch_feed", return_value=list(STORIES)):
+            NewsProgram(self.settings, self.config).run(tty)  # returns: no exception
+        out = BaudotCodec().decode(bytes(link.sent)).replace("\r", "")
+        self.assertIn("--- NEWS STOPPED ---", out)
+        self.assertNotIn("HEADLINE D", out)
+        self.assertNotIn("- 30 -", out)
+
+    def test_other_stops_still_reach_the_station(self):
+        link = KeyboardLink(["A"])
+        tty = Teletype(link, partial(BaudotCodec))
+        original = tty.check_stop
+        calls = []
+
+        def check():
+            calls.append(1)
+            if len(calls) == 30:
+                tty.stop.request("operator pressed Ctrl+C")
+            original()
+
+        tty.check_stop = check
+        with mock.patch.object(news, "fetch_feed", return_value=list(STORIES)), \
+                self.assertRaises(PrintStopped):
+            NewsProgram(self.settings, self.config).run(tty)
 
     def test_wire_down_prints_saved_news_with_its_time(self):
         received = datetime.now() - timedelta(hours=2)
         save_stories(cache_file(self.config["station"]["cache_dir"], "https://example.test/rss"),
                      "https://example.test/rss", STORIES[:2], received)
-        out = self.run_news(["A", ""], fetched=FetchError("offline"))
+        out = self.run_news(["A"], fetched=FetchError("offline"))
         self.assertIn("THE WIRE IS DOWN. HERE IS THE LAST NEWS RECEIVED.", out)
         self.assertIn(f"TEST WIRE  {news.stamp(received)}", out)
         self.assertIn("SUMMARY OF STORY A.", out)
@@ -81,19 +101,19 @@ class NewsProgramTests(unittest.TestCase):
     def test_wire_down_and_nothing_recent(self):
         save_stories(cache_file(self.config["station"]["cache_dir"], "https://example.test/rss"),
                      "https://example.test/rss", STORIES, datetime.now() - timedelta(hours=30))
-        out = self.run_news([], fetched=FetchError("offline"))
+        out = self.run_news(["A"], fetched=FetchError("offline"))
         self.assertIn("THE WIRE IS DOWN. PLEASE TRY AGAIN LATER.", out)
         self.assertNotIn("HEADLINE", out)
 
     def test_successful_download_is_saved(self):
-        self.run_news([""])
+        self.run_news(["A"])
         path = cache_file(self.config["station"]["cache_dir"], "https://example.test/rss")
         stories, _ = load_stories(path, timedelta(hours=1), datetime.now())
         self.assertEqual(stories, STORIES)
 
     def test_stop_while_connecting_is_not_swallowed(self):
         with self.assertRaises(PrintStopped):
-            self.run_news([], fetched=PrintStopped("stop"))
+            self.run_news(["A"], fetched=PrintStopped("stop"))
 
 
 class SavedCopyTests(unittest.TestCase):

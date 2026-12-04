@@ -56,11 +56,7 @@ attention = 1           # the visitor must act, e.g. the photo address changed
 long_seconds = 60       # after printing this long, a prompt rings once (news, about)
 
 [news]
-headlines_first = true  # lettered headlines; the visitor types a letter to read a story
-headlines_per_page = 6
-items_per_page = 3      # with headlines_first = false: full stories per page
-max_items = 12          # at most 12 with headlines_first (letters A to L)
-show_summary = true     # with headlines_first = false: print summaries too
+stories = 6             # printed in full, one after another; any key stops the broadcast
 max_summary_chars = 500
 timeout = 10            # seconds; a slow or dead connection gives up after this
 saved_hours = 24        # wire down: print the last news received, if this recent

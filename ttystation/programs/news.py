@@ -1,9 +1,10 @@
 """News from RSS or Atom feeds, printed like wire copy.
 
-By default the machine prints a page of lettered headlines; the visitor types
-a letter to read that story. Each download is kept on disk, so when the
-internet is down the visitor still gets the last news received, marked with
-the time it arrived.
+The machine prints the latest stories in full, one after another, the way a
+wire printer did; left alone it makes a good display. Any key on the
+Teletype stops the broadcast and returns to the menu. Each download is kept
+on disk, so when the internet is down the visitor still gets the last news
+received, marked with the time it arrived.
 """
 
 from __future__ import annotations
@@ -17,16 +18,16 @@ from datetime import datetime, timedelta
 from pathlib import Path
 
 from ..net import fetch
-from ..terminal import PrintStopped, Teletype
+from ..terminal import KEY_STOP, PrintStopped, Teletype
 from ..text import clean_html, stamp, trim
 from .base import Program
 
 log = logging.getLogger(__name__)
 
-# Story letters. M is kept free for "more headlines". Letters, not digits:
-# digits need the FIGS key, which visitors will not know to press.
-LETTERS = "ABCDEFGHIJKL"
-MORE = "M"
+# Letters for choosing a wire. Letters, not digits: digits need the FIGS key,
+# which visitors will not know to press.
+LETTERS = "ABCDEFGHIJKLMNOPQRSTUVWXYZ"
+STOP_HINT = "PRESS ANY KEY TO STOP THE NEWS AND RETURN TO THE MENU."
 
 
 @dataclass
@@ -103,15 +104,19 @@ class NewsProgram(Program):
         if got is None:
             return
         stories, received = got
-        stories = stories[: self.settings["max_items"]]
         tty.newline()
         tty.line(f"{feed['name']}  {stamp(received)}")
+        tty.paragraph(STOP_HINT)
         tty.newline()
-        if self.settings["headlines_first"]:
-            self.headlines(tty, stories)
-        else:
-            self.pages(tty, stories)
-        tty.line("- 30 -")
+        try:
+            with tty.stop_on_key():
+                for story in stories[: self.settings["stories"]]:
+                    self.story(tty, story)
+                tty.line("- 30 -")
+        except PrintStopped as stop:
+            if stop.reason != KEY_STOP:
+                raise  # Ctrl+C, the photo page...: the station handles those
+            tty.recover("--- NEWS STOPPED ---")
 
     def choose_feed(self, tty: Teletype) -> dict | None:
         feeds = self.settings.get("feeds", [])
@@ -154,57 +159,8 @@ class NewsProgram(Program):
         save_stories(path, feed["url"], stories, now)
         return stories, now
 
-    # Headlines first --------------------------------------------------
-
-    def headlines(self, tty: Teletype, stories: list[Story]) -> None:
-        stories = stories[: len(LETTERS)]
-        per_page = max(1, self.settings["headlines_per_page"])
-        shown = 0
-
-        def show_more() -> None:
-            nonlocal shown
-            end = min(shown + per_page, len(stories))
-            for i in range(shown, end):
-                tty.paragraph(stories[i].title, indent=f"{LETTERS[i]}  ", subsequent_indent="   ")
-            shown = end
-
-        show_more()
-        tty.newline()
-        more = f" {MORE} FOR MORE HEADLINES." if shown < len(stories) else ""
-        tty.paragraph(f"TYPE A LETTER TO READ THAT STORY.{more} CAR RET. ALONE TO FINISH.")
-        while True:
-            answer = tty.read_line("STORY: ", timeout=self.settings["idle_timeout"])
-            if not answer:
-                return
-            choice = answer[0]
-            if choice == MORE and shown < len(stories):
-                tty.newline()
-                show_more()
-                tty.newline()
-            elif choice in LETTERS[:shown]:
-                tty.newline()
-                self.story(tty, stories[LETTERS.index(choice)], full=True)
-            else:
-                tty.paragraph(f"TYPE A LETTER FROM A TO {LETTERS[shown - 1]}"
-                         + (f", {MORE}" if shown < len(stories) else "") + ", OR JUST CAR RET.")
-
-    def story(self, tty: Teletype, story: Story, full: bool = False) -> None:
-        s = self.settings
+    def story(self, tty: Teletype, story: Story) -> None:
         tty.paragraph(story.title)
-        if (s["show_summary"] or full) and story.summary and story.summary != story.title:
-            tty.paragraph(trim(story.summary, s["max_summary_chars"]), indent="  ")
-        elif full:
-            tty.line("  NO MORE DETAIL ON THE WIRE.")
+        if story.summary and story.summary != story.title:
+            tty.paragraph(trim(story.summary, self.settings["max_summary_chars"]), indent="  ")
         tty.newline()
-
-    # Every story in full, a page at a time (headlines_first = false) --
-
-    def pages(self, tty: Teletype, stories: list[Story]) -> None:
-        per_page = max(1, self.settings["items_per_page"])
-        for i, story in enumerate(stories, start=1):
-            self.story(tty, story)
-            if i % per_page == 0 and i < len(stories):
-                answer = tty.read_line("MORE NEWS? Y OR N: ", timeout=self.settings["idle_timeout"]) or ""
-                tty.newline()
-                if not answer.startswith("Y"):
-                    break

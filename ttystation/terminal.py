@@ -7,6 +7,8 @@ import sys
 import textwrap
 import threading
 import time
+from collections import deque
+from contextlib import contextmanager
 from typing import Callable, Protocol
 
 from .text import sanitize
@@ -28,6 +30,11 @@ BELL_DEFAULTS = {
     "long_seconds": 60, # printing this long, then waiting for the visitor, rings once
 }
 BELL_GAP = 0.4          # seconds between rings, so each one is heard
+
+
+# The reason given when a visitor stops a printout by typing (see stop_on_key).
+KEY_STOP = "a key pressed on the Teletype"
+ECHO_SETTLE = 2.0  # seconds after stop_on_key starts in which a late echo is expected
 
 
 class PrintStopped(Exception):
@@ -74,6 +81,7 @@ class Link(Protocol):
     def discard_input(self) -> None: ...
     def discard_output(self) -> None: ...
     def break_received(self) -> bool: ...
+    def read_waiting(self) -> bytes: ...  # whatever has arrived, without waiting
     def close(self) -> None: ...
 
 
@@ -115,6 +123,27 @@ class ConsoleLink:
 
     def break_received(self) -> bool:
         return False  # the console keyboard cannot be read while printing
+
+    def read_waiting(self) -> bytes:
+        """A line typed on the laptop while printing (RETURN ends it). Only for
+        a real terminal: piped input is meant for later prompts."""
+        try:
+            if not sys.stdin.isatty():
+                return b""
+            if sys.platform == "win32":
+                import msvcrt
+                if not msvcrt.kbhit():
+                    return b""
+                while msvcrt.kbhit():
+                    msvcrt.getwch()
+                return self._keyboard.encode("\r")
+            import select
+            if not select.select([sys.stdin], [], [], 0)[0]:
+                return b""
+            sys.stdin.readline()
+            return self._keyboard.encode("\r")
+        except (OSError, ValueError):
+            return b""
 
     def close(self) -> None:
         self._stream.write("\n")
@@ -168,6 +197,10 @@ class SerialLink:
         waiting = self._ser.in_waiting
         return bool(waiting) and 0 in self._ser.read(waiting)
 
+    def read_waiting(self) -> bytes:
+        waiting = self._ser.in_waiting
+        return self._ser.read(waiting) if waiting else b""
+
     def close(self) -> None:
         self._ser.close()
 
@@ -188,6 +221,9 @@ class Teletype:
         self.column = 0
         self.stop = StopSwitch()
         self.bell_settings = {**BELL_DEFAULTS, **(bell or {})}
+        self._stop_on_key = False
+        self._echo: deque[int] = deque(maxlen=3 * STOP_CHUNK)  # sent codes that may come back
+        self._resync_until = 0.0
         self.quiet_codes = 0  # codes printed since the last bell or keyboard input
 
     @property
@@ -223,20 +259,60 @@ class Teletype:
         """Send in small chunks, checking for a stop request before each."""
         for start in range(0, len(data), STOP_CHUNK):
             self.check_stop()
-            self.link.write(data[start:start + STOP_CHUNK])
+            chunk = data[start:start + STOP_CHUNK]
+            self.link.write(chunk)
+            self._echo.extend(chunk)  # always: an echo can arrive after stop_on_key begins
 
     def check_stop(self) -> None:
         """Raise PrintStopped if a stop was requested. Programs that wait for
         something other than the keyboard call this while they wait."""
         if self.stop_on_break and not self.stop.requested and self.link.break_received():
             self.stop.request("BREAK key on the Teletype")
+        if self._stop_on_key and not self.stop.requested and self._key_pressed():
+            self.stop.request(KEY_STOP)
         if self.stop.requested:
             raise PrintStopped(self.stop.reason)
+
+    @contextmanager
+    def stop_on_key(self):
+        """While inside, any key typed on the Teletype stops the printout
+        (PrintStopped with reason KEY_STOP). For long broadcasts a visitor
+        may want to cut short."""
+        self.link.discard_input()
+        # The echo of what was printed just before may still be on its way;
+        # for a moment, skip anything that matches recent output.
+        self._resync_until = time.monotonic() + ECHO_SETTLE
+        self._stop_on_key = True
+        try:
+            yield
+        finally:
+            self._stop_on_key = False
+
+    def _key_pressed(self) -> bool:
+        """True if something other than our own output arrived. On a single
+        current loop the computer hears what it sends, in order; those codes
+        are skipped. A key pressed while the machine prints garbles that
+        character, which then does not match, so it still counts."""
+        read = getattr(self.link, "read_waiting", None)
+        data = read() if read else b""
+        settling = time.monotonic() < self._resync_until
+        for byte in data:
+            code = byte & 0x1F
+            if self._echo and code == self._echo[0] & 0x1F:
+                self._echo.popleft()
+                continue
+            if settling and code in (c & 0x1F for c in self._echo):
+                while self._echo and self._echo.popleft() & 0x1F != code:
+                    pass  # part of the echo arrived before we listened
+                continue
+            return True
+        return False
 
     def recover(self, message: str | None = "--- PRINTING STOPPED ---") -> None:
         """After a stop: drop unsent output, return the carriage, shift to
         letters, and print a notice so the paper shows where it stopped."""
         self.stop.clear()
+        self.quiet_codes = 0  # someone stopped it, so someone is here: no bell needed
         try:
             self.link.discard_output()
         except Exception:

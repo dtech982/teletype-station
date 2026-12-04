@@ -89,10 +89,13 @@ looking up the site's address, so a bad connection cannot stall the machine.
 News comes from RSS or Atom feeds. Visitors choose one of four wires:
 world news (BBC), United States news (NPR), science and nature (BBC), and
 history and culture (Smithsonian). These sources were chosen because they
-report carefully and update often, and because their topics rarely overlap. The machine
-prints a page of lettered headlines, and the visitor types a letter to read
-that story or M for more headlines. Set `news.headlines_first = false` to
-print whole stories a page at a time instead.
+report carefully and update often, and because their topics rarely overlap. The machine prints the
+latest 6 stories in full, one after another, like a wire printer; left alone
+it makes a good display. It first prints PRESS ANY KEY TO STOP THE NEWS AND
+RETURN TO THE MENU. Any key on the Teletype stops the broadcast and returns to
+the menu. On a single-loop machine the computer also hears its own output, so
+that echo is ignored and only a real keypress stops it. In the simulator,
+press RETURN.
 
 Every download is saved in `cache/`. If the wire is down, the visitor gets the
 last news received, dated with the time it arrived, as long as it is less than
