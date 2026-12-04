@@ -28,5 +28,15 @@
       "maxDuration": 10,
       "excludeFiles": "{tests/**,ttystation/web/**,web/**,logs/**}"
     }
-  }
+  },
+  "rewrites": [
+    {
+      "source": "/install.sh",
+      "destination": "https://raw.githubusercontent.com/dtech982/teletype-station/main/scripts/install.sh"
+    },
+    {
+      "source": "/install.ps1",
+      "destination": "https://raw.githubusercontent.com/dtech982/teletype-station/main/scripts/install.ps1"
+    }
+  ]
 }

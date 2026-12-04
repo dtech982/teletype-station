@@ -103,12 +103,32 @@ def _calibrate(config: dict, path: Path | None, args: argparse.Namespace) -> int
 def _setup(args: argparse.Namespace) -> int:
     from .doctor import run_doctor
     from .wizard import Setup
-    path = Path(args.config or "config.toml")
+    from .config import default_config_path
+    path = Path(args.config) if args.config else default_config_path()
     wizard = Setup(path, lambda cfg: build_teletype(cfg, force_sim=args.sim, fast=args.fast),
                    run_doctor=lambda cfg, p: run_doctor(cfg, p))
     if not wizard.run():
         return 0
     return main(["station", "--config", str(path)] + (["--sim"] if args.sim else []))
+
+
+def _service(args: argparse.Namespace) -> int:
+    from . import service
+    from .config import default_config_path
+    if args.action == "uninstall":
+        return service.uninstall()
+    if args.action == "status":
+        return service.status()
+    path = Path(args.config) if args.config else default_config_path()
+    if not path.is_file():
+        print(f"No settings found at {path}. Run ttystation setup first.")
+        return 1
+    config, _ = load_config(str(path))
+    if args.action == "install":
+        return service.install(config, path)
+    with service.KeepAwake():  # run
+        return service.supervise(service.station_command(path.resolve()),
+                                 Path(config["station"]["log_dir"]) / "service.log")
 
 
 def _parser() -> argparse.ArgumentParser:
@@ -139,6 +159,10 @@ def _parser() -> argparse.ArgumentParser:
     doctor = sub.add_parser("doctor", help="check everything the station needs, with fixes")
     doctor.add_argument("--config", help="path to config.toml")
     doctor.add_argument("--offline", action="store_true", help="skip the internet checks")
+
+    service = sub.add_parser("service", help="run the station unattended: start at login, restart if it stops")
+    service.add_argument("action", choices=["install", "uninstall", "status", "run"])
+    service.add_argument("--config", help="path to config.toml")
 
     pr = sub.add_parser("print", parents=[common], help="print text given as arguments or on stdin")
     pr.add_argument("text", nargs="*")
@@ -180,6 +204,8 @@ def main(argv: list[str] | None = None) -> int:
 
     if args.command == "setup":
         return _setup(args)
+    if args.command == "service":
+        return _service(args)
 
     config, path = load_config(args.config)
     if args.command == "doctor":
@@ -222,6 +248,10 @@ def main(argv: list[str] | None = None) -> int:
                 print("\n[operator] printing stopped", file=sys.stderr)
     except (KeyboardInterrupt, EOFError):
         print("\n[station closed]")
+    except OSError as exc:  # serial errors: the cable pulled out, the interface lost power
+        print(f"\n[station] lost the connection to the Teletype: {exc}", file=sys.stderr)
+        logging.getLogger(__name__).error("connection lost: %s", exc)
+        return 1
     finally:
         tty.close()
     return 0
