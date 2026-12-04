@@ -58,11 +58,7 @@ DEFAULTS: dict = {
         "long_seconds": 60,     # printing at least this long before a prompt rings once
     },
     "news": {
-        "headlines_first": True,  # lettered headlines; the visitor picks stories to read
-        "headlines_per_page": 6,
-        "items_per_page": 3,      # with headlines_first = false: full stories per page
-        "max_items": 12,          # at most 12 with headlines_first (letters A to L)
-        "show_summary": True,     # with headlines_first = false: print summaries too
+        "stories": 6,             # printed in full, one after another; any key stops
         "max_summary_chars": 500,
         "timeout": 10,            # seconds, the whole download included
         "saved_hours": 24,        # wire down: offer saved news up to this old

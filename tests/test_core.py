@@ -444,3 +444,82 @@ class TelegramTests(unittest.TestCase):
     def test_complete_telegram_prints(self):
         out = self.run_telegram(["MOM", "HOME SOON.", "ADA"], timeout=5)
         self.assertIn("HOME SOON STOP", out)
+
+
+class EchoLink(FakeLink):
+    """A single current loop: everything sent comes back as input."""
+
+    def __init__(self):
+        super().__init__()
+        self.waiting = bytearray()
+
+    def write(self, data):
+        super().write(data)
+        self.waiting += data
+
+    def read_waiting(self):
+        data, self.waiting = bytes(self.waiting), bytearray()
+        return data
+
+    def discard_input(self):
+        self.waiting.clear()
+
+
+class LaggingEchoLink(EchoLink):
+    """The echo of each chunk arrives only after the next write, as it does
+    through a USB adapter that is still sending."""
+
+    def __init__(self):
+        super().__init__()
+        self.in_flight = b""
+
+    def write(self, data):
+        FakeLink.write(self, data)
+        self.waiting += self.in_flight
+        self.in_flight = data
+
+
+class StopOnKeyTests(unittest.TestCase):
+    TEXT = "THE QUICK BROWN FOX JUMPED OVER THE LAZY DOG'S BACK 1234567890. " * 3
+
+    def test_own_echo_does_not_stop(self):
+        link = EchoLink()
+        tty = Teletype(link, partial(BaudotCodec))
+        with tty.stop_on_key():
+            tty.paragraph(self.TEXT)
+        self.assertIn("1234567890", BaudotCodec().decode(bytes(link.sent)))
+
+    def test_key_among_the_echo_stops(self):
+        from ttystation.terminal import KEY_STOP, PrintStopped
+        link = EchoLink()
+        tty = Teletype(link, partial(BaudotCodec))
+        original = link.write
+
+        def write(data):
+            original(data)
+            if len(link.sent) > 30 and not getattr(link, "pressed", False):
+                link.pressed = True
+                link.waiting[-1] ^= 0x07  # a key pressed mid-character garbles it
+        link.write = write
+        with self.assertRaises(PrintStopped) as stop:
+            with tty.stop_on_key():
+                tty.paragraph(self.TEXT)
+        self.assertEqual(stop.exception.reason, KEY_STOP)
+        self.assertLess(len(link.sent), 60)
+
+    def test_late_echo_of_earlier_output_does_not_stop(self):
+        link = LaggingEchoLink()
+        tty = Teletype(link, partial(BaudotCodec))
+        tty.line("PRESS ANY KEY TO STOP THE NEWS AND RETURN TO THE MENU.")
+        with tty.stop_on_key():
+            tty.paragraph(self.TEXT)
+        self.assertIn("1234567890. THE", BaudotCodec().decode(bytes(link.sent)).replace("\r\n", " "))
+
+    def test_keys_ignored_outside(self):
+        link = EchoLink()
+        link.waiting += b"\x03"  # typed before: discarded on entry
+        tty = Teletype(link, partial(BaudotCodec))
+        tty.line("MENU")  # not inside stop_on_key: never checks
+        with tty.stop_on_key():
+            tty.line("NEWS")
+        self.assertIn("NEWS", BaudotCodec().decode(bytes(link.sent)))
