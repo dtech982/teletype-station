@@ -100,6 +100,17 @@ def _calibrate(config: dict, path: Path | None, args: argparse.Namespace) -> int
     return 0 if saved else 1
 
 
+def _setup(args: argparse.Namespace) -> int:
+    from .doctor import run_doctor
+    from .wizard import Setup
+    path = Path(args.config or "config.toml")
+    wizard = Setup(path, lambda cfg: build_teletype(cfg, force_sim=args.sim, fast=args.fast),
+                   run_doctor=lambda cfg, p: run_doctor(cfg, p))
+    if not wizard.run():
+        return 0
+    return main(["station", "--config", str(path)] + (["--sim"] if args.sim else []))
+
+
 def _parser() -> argparse.ArgumentParser:
     common = argparse.ArgumentParser(add_help=False)
     common.add_argument("--config", help="path to config.toml")
@@ -121,6 +132,13 @@ def _parser() -> argparse.ArgumentParser:
                          help="measure the connected machine and save settings for it")
     cal.add_argument("--steps", help="comma-separated steps (default: all)")
     cal.add_argument("--list", action="store_true", help="list steps and exit")
+
+    setup = sub.add_parser("setup", parents=[common],
+                           help="guided setup: finds the port, writes config.toml, calibrates")
+
+    doctor = sub.add_parser("doctor", help="check everything the station needs, with fixes")
+    doctor.add_argument("--config", help="path to config.toml")
+    doctor.add_argument("--offline", action="store_true", help="skip the internet checks")
 
     pr = sub.add_parser("print", parents=[common], help="print text given as arguments or on stdin")
     pr.add_argument("text", nargs="*")
@@ -160,7 +178,15 @@ def main(argv: list[str] | None = None) -> int:
             print(f"{name:<10} {step.title}: {step.purpose}")
         return 0
 
+    if args.command == "setup":
+        return _setup(args)
+
     config, path = load_config(args.config)
+    if args.command == "doctor":
+        from .doctor import run_doctor
+        return run_doctor(config, path, offline=args.offline)
+    for problem in config["problems"]:
+        print(f"[config] {problem}", file=sys.stderr)
     _setup_logging(config)
     logging.getLogger(__name__).info("starting %s with config %s", args.command, path or "defaults")
     if args.command == "calibrate":
