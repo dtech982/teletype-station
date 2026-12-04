@@ -5,7 +5,8 @@ Needs the optional web dependencies: pip install -e ".[web]"
     GET  /                  the page (index.html and its files)
     GET  /api/info          charset and limits, so the page matches the station
     POST /api/jobs          {"code": "K7HX", "text": "..."}: queue art for a waiting code
-    GET  /api/jobs/{code}   state of a code: waiting, printing, done, stopped, ...
+    GET  /api/jobs?code=K7HX  state of a code: waiting, printing, done, stopped, ...
+                            (also /api/jobs/{code})
     POST /api/stop          {"code": "K7HX"}: cancel the wait or stop the printout
 
 Only text is accepted. Images are converted in the visitor's browser and never
@@ -25,6 +26,7 @@ from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 
 from .jobs import CODE_ALPHABET, CODE_LENGTH, JobBoard, JobError
+from .ratelimit import BAD_CODE, REQUEST, SEND, MemoryStore, RateLimiter
 from .terminal import CHAR_TIME
 
 log = logging.getLogger(__name__)
@@ -52,8 +54,27 @@ async def _read_json(request: Request) -> dict:
     return data
 
 
-def create_app(board: JobBoard) -> FastAPI:
+def create_app(board: JobBoard, limiter: RateLimiter | None = None) -> FastAPI:
     app = FastAPI(title="Teletype Station", docs_url=None, redoc_url=None, openapi_url=None)
+    # Same per-visitor limits as the hosted relay: on the Wi-Fi, anyone can reach this.
+    limiter = limiter or RateLimiter(MemoryStore())
+
+    def visitor(request: Request, send: bool = False) -> str:
+        ip = request.client.host if request.client else "unknown"
+        if limiter.hit("req", ip, REQUEST) or limiter.over("bad", ip, BAD_CODE):
+            raise JobError(429, "Too many requests. Please wait a few minutes.")
+        if send and limiter.hit("send", ip, SEND):
+            raise JobError(429, "Too many pictures sent. Please wait a few minutes.")
+        return ip
+
+    def checked(ip: str, action):
+        """Run a board call; a wrong code counts against the visitor."""
+        try:
+            return action()
+        except JobError as exc:
+            if exc.status == 404 and limiter.hit("bad", ip, BAD_CODE):
+                raise JobError(429, "Too many wrong codes. Please wait a few minutes.") from None
+            raise
 
     @app.exception_handler(JobError)
     async def job_error(request: Request, exc: JobError) -> JSONResponse:
@@ -81,19 +102,27 @@ def create_app(board: JobBoard) -> FastAPI:
 
     @app.post("/api/jobs")
     async def submit(request: Request) -> dict:
+        ip = visitor(request, send=True)
         data = await _read_json(request)
-        seconds = board.submit(data.get("code"), data.get("text"))
+        seconds = checked(ip, lambda: board.submit(data.get("code"), data.get("text")))
         log.info("job accepted for code %s, about %.0f s", data.get("code"), seconds)
         return {"status": "accepted", "seconds": round(seconds)}
 
+    @app.get("/api/jobs")
+    async def status_query(request: Request, code: str = "") -> dict:
+        ip = visitor(request)
+        return {"status": checked(ip, lambda: board.status(code))}
+
     @app.get("/api/jobs/{code}")
-    async def status(code: str) -> dict:
-        return {"status": board.status(code)}
+    async def status(request: Request, code: str) -> dict:
+        ip = visitor(request)
+        return {"status": checked(ip, lambda: board.status(code))}
 
     @app.post("/api/stop")
     async def stop(request: Request) -> dict:
+        ip = visitor(request)
         data = await _read_json(request)
-        state = board.stop(data.get("code"))
+        state = checked(ip, lambda: board.stop(data.get("code")))
         log.warning("stop requested for code %s: %s", data.get("code"), state)
         return {"status": state}
 

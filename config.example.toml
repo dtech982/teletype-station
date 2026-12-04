@@ -76,6 +76,17 @@ wait_minutes = 10       # how long a pairing code stays good
 max_lines = 80          # tallest picture accepted
 max_minutes = 10        # longest print accepted
 feed_lines = 6
+wifi_name = ""          # printed with the Wi-Fi fallback address, e.g. "MUSEUM-GUEST"
+
+# Phones send photos through the hosted site (any network, mobile data too).
+# Used when the internet is good; otherwise the station falls back to its own
+# page on the local Wi-Fi ([web] below). Leave token empty to use Wi-Fi only.
+[relay]
+url = "https://teletype-station.vercel.app"
+token = ""              # same value as STATION_TOKEN in Vercel. Never commit it.
+lan_fallback = true     # with a relay, also serve the local page to the Wi-Fi
+check_seconds = 3       # relay slower than this counts as poor internet
+offline_after = 15      # seconds without the relay while waiting before switching to Wi-Fi
 
 [web]
 enabled = true

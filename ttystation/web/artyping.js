@@ -668,11 +668,33 @@ function handleFile(file) {
     test.onerror = () => { showError('File could not be decoded as an image.'); setStatus('Ready'); };
     test.onload = () => {
       if (!test.naturalWidth || !test.naturalHeight) { showError('Image has zero dimensions.'); return; }
-      guard(() => loadImage(src));
+      shrink(test, src).then(small => guard(() => loadImage(small)));
     };
     test.src = src;
   };
   reader.readAsDataURL(file);
+}
+
+// Phone photos run to 12 megapixels and every adjustment resamples the whole
+// image. Even the widest output is a few hundred characters across, so a copy
+// at most MAX_SIDE pixels on its longest side gives the same art much faster.
+const MAX_SIDE = 1600;
+let shrunkUrl = null;
+function shrink(image, src) {
+  const scale = MAX_SIDE / Math.max(image.naturalWidth, image.naturalHeight);
+  if (scale >= 1 || src.startsWith('data:image/svg')) return Promise.resolve(src);
+  const c = document.createElement('canvas');
+  c.width = Math.round(image.naturalWidth * scale);
+  c.height = Math.round(image.naturalHeight * scale);
+  const ctx = c.getContext('2d');
+  ctx.imageSmoothingQuality = 'high';
+  ctx.drawImage(image, 0, 0, c.width, c.height);
+  return new Promise(resolve => c.toBlob(blob => {
+    if (!blob) { resolve(src); return; }
+    if (shrunkUrl) URL.revokeObjectURL(shrunkUrl);
+    shrunkUrl = URL.createObjectURL(blob);
+    resolve(shrunkUrl);
+  }, 'image/png'));
 }
 
 function loadImage(src) {
@@ -915,7 +937,7 @@ function startPolling(code) {
 async function pollOnce() {
   if (!job) return;
   try {
-    const res = await fetch(`/api/jobs/${encodeURIComponent(job.code)}`);
+    const res = await fetch(`/api/jobs?code=${encodeURIComponent(job.code)}`);
     const data = await res.json();
     job.state = res.ok ? data.status : 'expired';
   } catch (_) { return; }

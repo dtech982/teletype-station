@@ -91,8 +91,48 @@ machine cannot print.
 The page is a standalone version of the ARTyping generator
 (`ttystation/web/`, no build step). Its Typewriter mode still makes templates
 for typing by hand. Settings are in the `[photo]` and `[web]` sections of the
-config. The server listens on this computer only (`web.host`); phones on the
-network need `host = "0.0.0.0"` and `public_url` set to the laptop's address.
+config. The server listens on this computer only (`web.host`) unless a relay is set
+up, when it also serves the Wi-Fi as the fallback (see below).
+
+## Photos from phones (relay)
+
+Phones can send photos from anywhere through the hosted site, using any
+network including mobile data. The station only makes outgoing requests:
+nothing on the internet connects to the laptop.
+
+```
+phone ──picture as text──▶ teletype-station.vercel.app ◀──"any job for K7HX?"── station ──▶ Teletype
+```
+
+When a visitor presses P the station checks the relay (at most 3 seconds):
+
+- **Internet good:** prints `TELETYPE-STATION.VERCEL.APP` and a code.
+- **No or slow internet:** prints the laptop's own page on the Wi-Fi
+  (e.g. `192.168.1.20:8080`), with `photo.wifi_name` if set.
+- **Connection lost while waiting:** after 15 seconds it prints the Wi-Fi
+  address and a new code instead.
+
+The relay is in `api/` (Vercel Functions, Python standard library) and
+`ttystation/relay_server.py`. It stores only codes and the art text, in
+Upstash Redis; records expire by themselves and the text is dropped once
+printed. Visitors get 10 wrong codes per 10 minutes.
+
+Setup, once:
+
+1. In Vercel: Storage, add **Upstash for Redis** (free plan) and connect it to
+   the project.
+2. Settings, Environment Variables: add `STATION_TOKEN` with a long random
+   value, e.g. from `python -c "import secrets; print(secrets.token_urlsafe(32))"`.
+3. Put the same value in `config.toml` as `[relay] token`. Redeploy.
+
+The station shows `[relay] https://...: reachable` when it starts.
+
+To try the relay without Vercel:
+
+```
+python -m ttystation.relay_server --port 3000 --token TEST
+# config.toml: [relay] url = "http://localhost:3000", token = "TEST"
+```
 
 ## Connecting a Teletype
 
@@ -185,6 +225,9 @@ ttystation/
   diagnostics.py  Maintenance tests and log
   jobs.py         Photo pairing codes, job validation
   webserver.py    Photo web page and job API (optional web extra)
+  relay_server.py The hosted relay (Vercel Functions in api/ use it)
+  relay_client.py Station side of the relay, Wi-Fi fallback
+  ratelimit.py    Per-visitor limits, shared by both servers
   web/            The photo page: HTML, CSS, JS
   programs/       News, weather, telegram, photo, games, name banner, name in Baudot
 tests/            python -m unittest

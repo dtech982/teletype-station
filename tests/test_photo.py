@@ -10,7 +10,7 @@ from ttystation.baudot import CR, LF, LTRS, BaudotCodec
 from ttystation.jobs import (CODE_ALPHABET, CODE_LENGTH, JobBoard, JobError, Limits,
                              generate_code, print_codes, validate_art)
 from ttystation.programs.base import Program
-from ttystation.programs.photo import PhotoProgram
+from ttystation.programs.photo import PhotoProgram, short_url
 from ttystation.station import Station
 from ttystation.terminal import STOP_CHUNK, PrintStopped, Teletype
 
@@ -357,7 +357,8 @@ class PhotoProgramTests(unittest.TestCase):
         submit_when_waiting(board, "  //\n /  /\n/----/")
         self.make(board).run(make_tty(link))
         out = text_of(link)
-        self.assertIn("HTTP://LOCALHOST:8080", out)
+        self.assertIn("    LOCALHOST:8080\n", out)
+        self.assertNotIn("HTTP", out)
         self.assertIn("CODE  ", out)
         self.assertIn("TEST STATION", out)
         self.assertIn(" /  /", out)
@@ -400,10 +401,15 @@ class PhotoProgramTests(unittest.TestCase):
         self.make(board).run(make_tty(link))
         self.assertIn("CANCELLED", text_of(link))
 
+    def test_short_url(self):
+        self.assertEqual(short_url("http://localhost:8080"), "LOCALHOST:8080")
+        self.assertEqual(short_url("https://tty.example.com/"), "TTY.EXAMPLE.COM")
+        self.assertEqual(short_url("192.168.1.20:8080"), "192.168.1.20:8080")
+
     def test_without_web_extra(self):
         link = Link()
         PhotoProgram(self.settings, CONFIG).run(make_tty(link))
-        self.assertIn("NOT SET UP", text_of(link))
+        self.assertIn("NOT AVAILABLE", text_of(link))
 
 
 # ── Web API ──────────────────────────────────────────────────────────────────
