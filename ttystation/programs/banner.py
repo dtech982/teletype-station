@@ -159,3 +159,4 @@ class BannerProgram(Program):
         caption = f"{self.config['station']['name']}  {stamp()}"
         tty.line(caption.center(tty.width).rstrip())
         tty.newline(self.settings["feed_lines"])  # move the banner up past the tear bar
+        tty.ring("done")

@@ -60,3 +60,4 @@ class BaudotNameProgram(Program):
         seconds = len(lines) * CHAR_TIME
         tty.line(f"YOUR NAME TOOK {seconds:.1f} SECONDS TO SEND AT 60 WORDS PER MINUTE.")
         tty.newline(self.settings["feed_lines"])
+        tty.ring("done")

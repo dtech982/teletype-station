@@ -70,6 +70,7 @@ class PhotoProgram(Program):
             if local is None:
                 tty.line("THE CONNECTION WAS LOST. PLEASE TRY AGAIN LATER.")
                 return
+            tty.ring("attention")  # the visitor must switch to the Wi-Fi address
             tty.line("THE CONNECTION WAS LOST. USE THIS INSTEAD:")
             board, code = local, local.issue(ttl)
             self.announce(tty, board, code)
@@ -120,6 +121,7 @@ class PhotoProgram(Program):
 
     def print_photo(self, tty: Teletype, lines: list[str]) -> None:
         seconds = print_codes(lines, self.config["printer"]["code"], tty.cr_fill) * CHAR_TIME
+        tty.ring("received")
         tty.line(f"PHOTO RECEIVED. PRINTING, ABOUT {max(1, round(seconds / 60))} MIN.")
         tty.newline()
         tty.rule()
@@ -132,3 +134,4 @@ class PhotoProgram(Program):
         tty.rule()
         tty.line("PRINTED BY TELETYPE. TEAR OFF ABOVE.")
         tty.newline(self.settings["feed_lines"])
+        tty.ring("done")

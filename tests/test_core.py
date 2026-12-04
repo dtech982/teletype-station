@@ -368,3 +368,61 @@ class AboutTests(unittest.TestCase):
         out = BaudotCodec().decode(bytes(link.sent))
         self.assertIn("HELLO THERE.", out)
         self.assertIn("TELETYPE MODEL 28.", out)
+
+
+class BellTests(unittest.TestCase):
+    def make(self, bell=None, typed=()):
+        link = KeyboardLink(list(typed))
+        return link, Teletype(link, partial(BaudotCodec), bell=bell)
+
+    @staticmethod
+    def rings(link):
+        return BaudotCodec().decode(bytes(link.sent)).count("\a")
+
+    def test_events_ring_their_count(self):
+        link, tty = self.make()
+        self.assertTrue(tty.ring("win"))
+        self.assertEqual(self.rings(link), 1)
+        tty.ring("done")
+        self.assertEqual(self.rings(link), 3)
+        self.assertFalse(tty.ring("unknown"))
+
+    def test_switched_off(self):
+        link, tty = self.make({"enabled": False})
+        for event in ("win", "received", "done", "attention"):
+            self.assertFalse(tty.ring(event))
+        tty.bell()  # the bell test still rings
+        self.assertEqual(self.rings(link), 1)
+
+    def test_zero_silences_one_event(self):
+        link, tty = self.make({"done": 0})
+        self.assertFalse(tty.ring("done"))
+        self.assertTrue(tty.ring("win"))
+
+    def test_short_printout_then_prompt_is_silent(self):
+        link, tty = self.make(typed=["X"])
+        tty.line("  A  ABOUT THIS MACHINE")
+        tty.read_line("SELECTION: ")
+        self.assertEqual(self.rings(link), 0)
+
+    def test_long_printout_then_prompt_rings_once(self):
+        link, tty = self.make({"long_seconds": 10}, typed=["Y", "Y"])
+        tty.paragraph("WORD " * 20)  # about 16 seconds
+        tty.read_line("MORE? ")
+        tty.read_line("AGAIN? ")  # input reset the count: no second ring
+        self.assertEqual(self.rings(link), 1)
+
+    def test_bell_already_rung_counts(self):
+        link, tty = self.make({"long_seconds": 10}, typed=["Y"])
+        tty.paragraph("WORD " * 20)
+        tty.ring("done")
+        tty.read_line("SELECTION: ")
+        self.assertEqual(self.rings(link), 2)  # only the two 'done' rings
+
+    def test_keepsakes_ring_done(self):
+        for program in (BannerProgram, BaudotNameProgram):
+            link, tty = self.make(typed=["ADA"])
+            program({"max_chars": 20, "feed_lines": 1, "idle_timeout": 5},
+                     {"station": {"name": "T"}, "printer": {"code": "us"}}).run(tty)
+            self.assertTrue(BaudotCodec().decode(bytes(link.sent)).rstrip("\r\n").endswith("\a\a"),
+                            program.__name__)

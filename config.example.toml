@@ -44,6 +44,16 @@ model = ""              # e.g. "MODEL 15" prints "THIS MACHINE IS A TELETYPE MOD
 year = ""               # e.g. 1943 adds ", BUILT IN 1943"
 paragraphs = []         # your own introduction instead of the built-in one
 
+[bell]
+# The bell rings only when the visitor should look up; short printouts such as
+# the menu never ring. Set a count to 0 to silence one event.
+enabled = true          # false silences every program (the diag bell test still rings)
+win = 1                 # a game won
+received = 1            # something arrived for the visitor, e.g. their photo
+done = 2                # a keepsake (photo, banner, name) is ready to tear off
+attention = 1           # the visitor must act, e.g. the photo address changed
+long_seconds = 60       # after printing this long, a prompt rings once (news, about)
+
 [news]
 items_per_page = 3
 max_items = 12

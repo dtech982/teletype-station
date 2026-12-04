@@ -48,6 +48,14 @@ DEFAULTS: dict = {
         "calibration_file": "calibration.toml",  # written by `ttystation calibrate`
         "log_dir": "logs",
     },
+    "bell": {
+        "enabled": True,        # false silences every program's bell (bell tests still ring)
+        "win": 1,               # rings when a visitor wins a game
+        "received": 1,          # when something arrives for the visitor, e.g. their photo
+        "done": 2,              # when a keepsake (photo, banner, name) is ready to tear off
+        "attention": 1,         # when the visitor must act, e.g. after a long printout
+        "long_seconds": 60,     # printing at least this long before a prompt rings once
+    },
     "news": {
         "items_per_page": 3,
         "max_items": 12,
@@ -177,4 +185,5 @@ def build_teletype(config: dict, force_sim: bool = False, fast: bool = False) ->
         raise SystemExit(f"Unknown device.mode {mode!r}")
     return Teletype(link, factory, width=prn["width"], cr_fill=prn["cr_fill"],
                     echo_input=dev["echo_input"],
-                    stop_on_break=dev["stop_on_break"] and mode == "serial")
+                    stop_on_break=dev["stop_on_break"] and mode == "serial",
+                    bell=config.get("bell"))

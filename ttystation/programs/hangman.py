@@ -112,7 +112,7 @@ class HangmanProgram(Program):
                 tty.line("NOT THE WORD. THAT COSTS A MISS.")
 
         if game.solved:
-            tty.bell()
+            tty.ring("win")
             tty.line(f"{game.pattern()}   YOU GOT IT WITH {plural(len(game.misses), 'MISS')}.")
         else:
             tty.line(f"OUT OF MISSES. THE WORD WAS {game.word}.")
