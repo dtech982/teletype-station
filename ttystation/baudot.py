@@ -82,6 +82,23 @@ def printable_figures(variant: str = "us") -> str:
     )
 
 
+def code_for(ch: str, variant: str = "us") -> tuple[int, int | None]:
+    """The code for one character and the shift it needs (LTRS, FIGS, or None
+    for space, CR and LF, which print the same in either shift)."""
+    for code, (ltr, fig) in table_for(variant).items():
+        if ch == ltr:
+            return code, None if ch == fig else LTRS
+        if ch == fig:
+            return code, FIGS
+    raise ValueError(f"character {ch!r} has no Baudot code")
+
+
+def pulses(code: int, mark: str = "X", space: str = ".") -> str:
+    """The five pulses of a code in the order they go down the wire, first
+    pulse (least significant bit) on the left: D (0x09) is 'X..X.'."""
+    return "".join(mark if code >> bit & 1 else space for bit in range(5))
+
+
 class BaudotCodec:
     """Converts text to Baudot codes and back, tracking the shift state.
 
