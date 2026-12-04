@@ -75,6 +75,31 @@ def _start_web(config: dict, args: argparse.Namespace) -> dict:
     return services
 
 
+def _calibrate(config: dict, path: Path | None, args: argparse.Namespace) -> int:
+    from .calibration import STEPS, Calibration, calibration_path
+    names = [n.strip() for n in args.steps.split(",")] if args.steps else list(STEPS)
+    unknown = [n for n in names if n not in STEPS]
+    if unknown:
+        print(f"Unknown steps: {', '.join(unknown)}. Use 'ttystation calibrate --list'.")
+        return 1
+    names = [n for n in STEPS if n in names]  # each step relies on the ones before it
+    cal = Calibration(config, lambda cfg: build_teletype(cfg, force_sim=args.sim, fast=args.fast),
+                      calibration_path(config, path))
+    try:
+        saved = cal.run(names)
+    except (KeyboardInterrupt, EOFError):
+        try:
+            cal.tty.recover("--- CALIBRATION STOPPED ---")
+        except Exception:
+            pass
+        cal.write_log()
+        print("\n[calibrate] stopped. Nothing was saved.")
+        return 1
+    finally:
+        cal.tty.close()
+    return 0 if saved else 1
+
+
 def _parser() -> argparse.ArgumentParser:
     common = argparse.ArgumentParser(add_help=False)
     common.add_argument("--config", help="path to config.toml")
@@ -91,6 +116,11 @@ def _parser() -> argparse.ArgumentParser:
     diag.add_argument("--tests", help="comma-separated test names (default: all)")
     diag.add_argument("--auto", action="store_true", help="print every pattern without asking the operator")
     diag.add_argument("--list", action="store_true", help="list tests and exit")
+
+    cal = sub.add_parser("calibrate", parents=[common],
+                         help="measure the connected machine and save settings for it")
+    cal.add_argument("--steps", help="comma-separated steps (default: all)")
+    cal.add_argument("--list", action="store_true", help="list steps and exit")
 
     pr = sub.add_parser("print", parents=[common], help="print text given as arguments or on stdin")
     pr.add_argument("text", nargs="*")
@@ -124,9 +154,21 @@ def main(argv: list[str] | None = None) -> int:
             print(f"{name:<10} {test.title}: {test.purpose}")
         return 0
 
+    if args.command == "calibrate" and args.list:
+        from .calibration import STEPS
+        for name, step in STEPS.items():
+            print(f"{name:<10} {step.title}: {step.purpose}")
+        return 0
+
     config, path = load_config(args.config)
     _setup_logging(config)
     logging.getLogger(__name__).info("starting %s with config %s", args.command, path or "defaults")
+    if args.command == "calibrate":
+        return _calibrate(config, path, args)
+    from .calibration import startup_notice
+    notice = startup_notice(config, args.sim)
+    if notice:
+        print(notice, file=sys.stderr)
     tty = build_teletype(config, force_sim=args.sim, fast=args.fast)
 
     try:

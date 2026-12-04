@@ -36,6 +36,7 @@ menu = [
   { key = "G", title = "GAMES", programs = ["hangman", "guess"] },
 ]
 submenu_timeout = 120   # seconds a submenu waits for a choice before going back
+calibration_file = "calibration.toml"   # written by `ttystation calibrate`, loaded on top of this file
 log_dir = "logs"
 
 [about]
