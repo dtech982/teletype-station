@@ -263,6 +263,8 @@ def main(argv: list[str] | None = None) -> int:
             from .station import Station
             from .update import RestartRequested, restart
             services = _start_web(config, args)
+            # For DOCTOR typed at the menu: what the running station has set up.
+            config["runtime"] = {"config_path": path, "photo_url": services.get("url")}
             programs = load_programs(config, services)
             try:
                 Station(tty, config, programs, build_menu(config, programs)).run()

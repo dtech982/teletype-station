@@ -80,8 +80,9 @@ The station:
 If the new version will not start, the station puts the old one back. While
 files are being replaced, BREAK is ignored, so an update is never left half done.
 
-UPDATE and VERSION are operator commands: they are not on the menu. To keep
-visitors from updating, set an operator code, and UPDATE asks for it first:
+UPDATE, VERSION and DOCTOR are operator commands: they are not on the menu.
+To keep visitors from updating, set an operator code, and UPDATE asks for it
+first (VERSION and DOCTOR only read, so they never ask):
 
 ```toml
 [station]
@@ -355,9 +356,29 @@ It checks, in plain language, with the fix for anything wrong:
   calibrated.
 - **This computer:** writable folders, and whether the photo page's port is
   free.
-- **Internet:** the news wires, the weather service and the photo relay.
+- **Internet:** the news wires, the weather service, the photo relay, and
+  whether a newer version is out.
 
 Run it first when something is wrong.
+
+**From the Teletype.** Type DOCTOR at the main menu, then CAR RET. The same
+checks run, and the result is printed on the paper. To keep it short, only what
+needs attention is printed, each with its fix; the checks that passed are
+counted:
+
+```
+STATION CHECK: SOFTWARE, SETTINGS, TELETYPE, THIS COMPUTER, INTERNET..
+WORTH A LOOK: WEATHER SERVICE DOES NOT ANSWER.
+  TO FIX: CHECK THE INTERNET CONNECTION.
+11 CHECKS PASSED.
+WORKING, WITH 1 THING(S) WORTH A LOOK.
+```
+
+The dots mean it is waiting on the internet, which can take up to half a
+minute. BREAK stops it. The bell rings if something needs a look. Because the
+station is running, the Teletype counts as connected and the photo page is
+checked as running, rather than tested for being free. Fixes such as "RUN:
+TTYSTATION SETUP" are done at the computer.
 
 Settings are also checked every time the station starts. A misspelled setting
 gets a warning with a suggestion (`printer.widht: not a known setting... Did

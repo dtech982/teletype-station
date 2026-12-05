@@ -3,6 +3,10 @@ in plain language, with the fix for anything wrong.
 
     ttystation doctor
     ttystation doctor --offline   # skip the internet checks
+
+The same checks run from the Teletype when DOCTOR is typed at the main menu
+(see Station.doctor); there the running station stands in for the checks that
+would need the port or the photo page to themselves.
 """
 
 from __future__ import annotations
@@ -79,6 +83,20 @@ def check_machine(config: dict, ports: Callable[[], dict], open_port: Callable[[
         out.append(Result(FAIL, problem))
     else:
         out.append(Result(OK, f"Port {port} opens"))
+    return out + check_calibration(config)
+
+
+def check_running_machine(config: dict) -> list[Result]:
+    """From inside the station: the machine printing this is the proof."""
+    if config["device"]["mode"] != "serial":
+        return [Result(INFO, "Simulator mode: the Teletype is not used",
+                       "To use the machine, run: ttystation setup")]
+    return [Result(OK, f"Teletype connected on {config['device']['port']}")] + check_calibration(config)
+
+
+def check_calibration(config: dict) -> list[Result]:
+    out = []
+    port = config["device"]["port"]
     meta = config.get("calibration") or {}
     if not meta:
         out.append(Result(WARN, "The machine has not been calibrated", "Run: ttystation calibrate"))
@@ -117,6 +135,18 @@ def check_web_port(config: dict) -> list[Result]:
             return [Result(WARN, f"Port {port} for the photo page is in use (is the station already running?)",
                            "Close the other program, or start with: ttystation --web-port 8081")]
     return [Result(OK, f"Photo page port {port} is free")]
+
+
+def check_running_web(config: dict) -> list[Result]:
+    """From inside the station: is its own photo page up?"""
+    if "photo" not in config["station"]["programs"] or not config["web"]["enabled"]:
+        return []
+    url = (config.get("runtime") or {}).get("photo_url")
+    if url:
+        return [Result(OK, f"Photo page is running ({url})")]
+    return [Result(WARN, "The photo page on this computer is not running",
+                   "See the messages where the station was started; "
+                   "the port may be in use (start with --web-port 8081).")]
 
 
 def check_version(latest: Callable[[], str] | None = None) -> list[Result]:
@@ -177,21 +207,44 @@ def check_internet(config: dict) -> list[Result]:
     return out
 
 
+def sections(config: dict, path: Path | None, offline: bool = False,
+             ports: Callable[[], dict] | None = None,
+             open_port: Callable[[str, float], str | None] | None = None,
+             in_station: bool = False) -> list[tuple[str, Callable[[], list[Result]]]]:
+    """The checks, in order, as (title, run). in_station: run from inside
+    the running station, which holds the port and the photo page itself."""
+    from .ports import list_ports, port_problem
+    if in_station:
+        machine = lambda: check_running_machine(config)  # noqa: E731
+        web = check_running_web
+    else:
+        machine = lambda: check_machine(config, ports or list_ports, open_port or port_problem)  # noqa: E731
+        web = check_web_port
+    out = [
+        ("Software", lambda: check_python() + check_packages(config)),
+        ("Settings", lambda: check_config(config, path)),
+        ("Teletype", machine),
+        ("This computer", lambda: check_folders(config) + web(config)),
+    ]
+    if not offline:
+        out.append(("Internet", lambda: check_internet(config)))
+    return out
+
+
+def verdict(failures: int, warnings: int) -> str:
+    if failures:
+        return f"{failures} problem(s) must be fixed before the station can run."
+    if warnings:
+        return f"Ready to run, with {warnings} thing(s) worth a look."
+    return "Everything looks good."
+
+
 def run_doctor(config: dict, path: Path | None, offline: bool = False,
                ports: Callable[[], dict] | None = None,
                open_port: Callable[[str, float], str | None] | None = None,
                out: Callable[[str], None] = print) -> int:
-    from .ports import list_ports, port_problem
-    sections = [
-        ("Software", lambda: check_python() + check_packages(config)),
-        ("Settings", lambda: check_config(config, path)),
-        ("Teletype", lambda: check_machine(config, ports or list_ports, open_port or port_problem)),
-        ("This computer", lambda: check_folders(config) + check_web_port(config)),
-    ]
-    if not offline:
-        sections.append(("Internet", lambda: check_internet(config)))
     failures = warnings = 0
-    for title, run in sections:
+    for title, run in sections(config, path, offline, ports, open_port):
         out(f"\n{title}")
         for r in run():
             out(f"  {r.status:<5} {r.what}")
@@ -199,10 +252,5 @@ def run_doctor(config: dict, path: Path | None, offline: bool = False,
                 out(f"        -> {r.fix}")
             failures += r.status == FAIL
             warnings += r.status == WARN
-    if failures:
-        out(f"\n{failures} problem(s) must be fixed before the station can run.")
-    elif warnings:
-        out(f"\nReady to run, with {warnings} thing(s) worth a look.")
-    else:
-        out("\nEverything looks good.")
+    out(f"\n{verdict(failures, warnings)}")
     return 1 if failures else 0

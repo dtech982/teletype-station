@@ -224,3 +224,67 @@ class SetupTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class TeletypeDoctorTests(unittest.TestCase):
+    """DOCTOR typed at the main menu: the same checks, printed on paper."""
+
+    def run_doctor_on_paper(self, groups, **config_changes):
+        from ttystation.station import Station
+        from .test_core import FakeLink
+        config = copy.deepcopy(DEFAULTS)
+        for key, value in config_changes.items():
+            section, name = key.split("__")
+            config[section][name] = value
+        link = FakeLink()
+        tty = Teletype(link, partial(BaudotCodec))
+        with mock.patch("ttystation.doctor.sections", lambda *a, **k: groups), \
+                mock.patch("ttystation.station.DOT_SECONDS", 0.05):
+            Station(tty, config, []).doctor()
+        return BaudotCodec().decode(bytes(link.sent))
+
+    def test_only_what_needs_attention_is_printed(self):
+        from ttystation.doctor import Result
+        out = self.run_doctor_on_paper([
+            ("Software", lambda: [Result(OK, "Python fine"), Result(OK, "pyserial installed")]),
+            ("Internet", lambda: [Result(WARN, "Weather service does not answer", "Check the internet."),
+                                  Result(INFO, "No relay token", "Optional: set relay.token.")]),
+        ])
+        self.assertIn("STATION CHECK: SOFTWARE, INTERNET.", out)
+        self.assertNotIn("PYTHON FINE", out)
+        self.assertIn("WORTH A LOOK: WEATHER SERVICE DOES NOT ANSWER.\r\n  TO FIX: CHECK THE INTERNET.", out)
+        self.assertIn("NOTE: NO RELAY TOKEN.\r\n  OPTIONAL: SET RELAY.TOKEN.", out)
+        self.assertIn("2 CHECKS PASSED.\r\nWORKING, WITH 1 THING(S) WORTH A LOOK.", out)
+        self.assertIn("\a", out)  # the bell: something to look at
+
+    def test_all_good_is_quiet(self):
+        from ttystation.doctor import Result
+        out = self.run_doctor_on_paper([("Software", lambda: [Result(OK, "fine")])])
+        self.assertIn("1 CHECKS PASSED.\r\nEVERYTHING LOOKS GOOD.", out)
+        self.assertNotIn("\a", out)
+
+    def test_slow_checks_print_dots_and_broken_ones_are_reported(self):
+        import time
+
+        def slow():
+            time.sleep(0.3)
+            return []
+
+        def broken():
+            raise RuntimeError("boom")
+        out = self.run_doctor_on_paper([("Internet", slow), ("Settings", broken)])
+        self.assertIn("INTERNET., SETTINGS", out)  # a dot while it waited
+        self.assertIn("WORTH A LOOK: THE SETTINGS CHECK DID NOT FINISH (BOOM).", out)
+
+    def test_running_station_checks(self):
+        from ttystation.doctor import check_running_machine, check_running_web, sections
+        config = copy.deepcopy(DEFAULTS)
+        config["device"].update(mode="serial", port="/dev/cu.usbserial-1")
+        config["calibration"] = {"port": "/dev/cu.usbserial-1", "date": "2026-12-05"}
+        self.assertEqual([r.status for r in check_running_machine(config)], [OK, OK])
+        self.assertEqual(check_running_web(config)[0].status, WARN)  # page did not start
+        config["runtime"] = {"photo_url": "http://192.168.1.20:8080"}
+        self.assertEqual(check_running_web(config)[0].status, OK)
+        groups = dict(sections(config, None, offline=True, open_port=lambda *a: self.fail("port opened"),
+                               in_station=True))
+        self.assertEqual(groups["Teletype"]()[0].what, "Teletype connected on /dev/cu.usbserial-1")

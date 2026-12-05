@@ -4,6 +4,8 @@ from __future__ import annotations
 
 import logging
 import sys
+import threading
+import time
 from contextlib import contextmanager
 
 from . import __version__
@@ -17,7 +19,9 @@ log = logging.getLogger(__name__)
 
 HINT = "TYPE A LETTER, THEN CAR RET."
 # Typed in full at the main menu; not shown on it.
-OPERATOR_COMMANDS = ("VERSION", "UPDATE")
+OPERATOR_COMMANDS = ("VERSION", "UPDATE", "DOCTOR")
+DOCTOR_LABELS = {"FAIL": "PROBLEM", "WARN": "WORTH A LOOK", "INFO": "NOTE"}
+DOT_SECONDS = 3  # while a slow check runs, a dot this often shows the machine is busy
 
 
 def key_list(entries) -> str:
@@ -118,6 +122,9 @@ class Station:
         if command == "VERSION":
             tty.line(f"TELETYPE STATION SOFTWARE, VERSION {__version__}.")
             return False
+        if command == "DOCTOR":
+            self.doctor()
+            return True
         code = str(self.config["station"].get("operator_code", "")).strip().upper()
         try:
             if code and (tty.read_line("OPERATOR CODE: ", timeout=60) or "").upper() != code:
@@ -157,6 +164,68 @@ class Station:
             tty.ring("done")
             raise RestartRequested
         return True
+
+    def doctor(self) -> None:
+        """The same checks as `ttystation doctor`, on paper: only what needs
+        attention is printed, and a count of the rest. Reads, changes nothing."""
+        from .doctor import FAIL, OK, WARN, sections
+        tty = self.tty
+        path = (self.config.get("runtime") or {}).get("config_path")
+        found = []
+        try:
+            tty.start_line()
+            tty.newline()
+            tty.write("STATION CHECK:")
+            for i, (title, run) in enumerate(sections(self.config, path, in_station=True)):
+                tty.write(f"{',' if i else ''} {title.upper()}")
+                found += self._while_busy(title, run)
+            tty.write(".")
+            tty.newline()
+            for r in found:
+                if r.status == OK:
+                    continue
+                tty.paragraph(f"{DOCTOR_LABELS.get(r.status, r.status)}: {r.what.rstrip('.')}.",
+                              subsequent_indent="  ")
+                if r.fix:
+                    fix = r.fix if r.status == "INFO" else f"TO FIX: {r.fix}"
+                    tty.paragraph(fix, indent="  ", subsequent_indent="  ")
+            failures = sum(r.status == FAIL for r in found)
+            warnings = sum(r.status == WARN for r in found)
+            tty.line(f"{sum(r.status == OK for r in found)} CHECKS PASSED.")
+            if failures:
+                tty.line(f"{failures} PROBLEM(S) NEED FIXING.")
+            elif warnings:
+                tty.line(f"WORKING, WITH {warnings} THING(S) WORTH A LOOK.")
+            else:
+                tty.line("EVERYTHING LOOKS GOOD.")
+            if failures or warnings:
+                tty.ring("attention")
+        except PrintStopped:
+            tty.recover("--- CHECK STOPPED ---")
+
+    def _while_busy(self, title: str, run) -> list:
+        """Run one group of checks in the background; meanwhile print a dot
+        now and then, and let BREAK stop the wait."""
+        from .doctor import WARN, Result
+        box: list = []
+
+        def work():
+            try:
+                box.extend(run())
+            except Exception as exc:  # a check that breaks is itself worth reporting
+                log.exception("station check %s failed", title)
+                box.append(Result(WARN, f"The {title.lower()} check did not finish ({exc})"))
+
+        worker = threading.Thread(target=work, daemon=True)
+        worker.start()
+        last = time.monotonic()
+        while worker.is_alive():
+            worker.join(0.25)
+            self.tty.check_stop()
+            if worker.is_alive() and time.monotonic() - last >= DOT_SECONDS:
+                self.tty.write(".")
+                last = time.monotonic()
+        return list(box)
 
     def run_program(self, program: Program) -> None:
         """Run one menu program. A stop request, or Ctrl+C on the laptop, ends
