@@ -57,7 +57,57 @@ The installer:
   logs and saved news
 - offers to start `ttystation setup`
 
-Run the same line again to update to the latest version.
+To update later, see [Versions and updates](#versions-and-updates). Running the
+same install line again also updates.
+
+## Versions and updates
+
+Every release has a version number, such as 0.2.0. The station shows it:
+- on the banner it prints when it starts
+- when VERSION is typed at the main menu
+- with `ttystation --version`
+- in `ttystation doctor`, which also says when a newer one is out
+
+**Updating from the Teletype.** Type UPDATE at the main menu, then CAR RET.
+The station:
+
+1. checks GitHub for a newer version
+2. asks before installing it (type YES)
+3. prints the installer's progress on the paper
+4. starts the new version once, to check that it works
+5. restarts into it, so the new banner shows the new number
+
+If the new version will not start, the station puts the old one back. While
+files are being replaced, BREAK is ignored, so an update is never left half done.
+
+UPDATE and VERSION are operator commands: they are not on the menu. To keep
+visitors from updating, set an operator code, and UPDATE asks for it first:
+
+```toml
+[station]
+operator_code = "TTY1"
+```
+
+**Updating from the computer.**
+
+```
+ttystation update          # asks first; add --yes to skip the question
+```
+
+If the station runs as a service, it is restarted to use the new version.
+
+**How it installs.** A station set up with the one-line installer updates
+with uv. A developer's git clone runs `git pull --ff-only`. Anything else uses
+pip.
+
+On Windows, a running station may hold its own files open. If an update from
+the Teletype fails there, run `ttystation service uninstall`, then
+`ttystation update`, then `ttystation service install`.
+
+**For developers.** The version lives only in `ttystation/__init__.py`. Raise
+it with every change pushed to main: stations compare it with GitHub's copy,
+so an unchanged number means no update is offered. Tag each release `vX.Y.Z`
+on GitHub. A failed update falls back to that tag.
 
 ## Quick start for developers (simulator)
 
@@ -91,11 +141,17 @@ world news (BBC), United States news (NPR), science and nature (BBC), and
 history and culture (Smithsonian). These sources were chosen because they
 report carefully and update often, and because their topics rarely overlap. The machine prints the
 latest 6 stories in full, one after another, like a wire printer; left alone
-it makes a good display. It first prints PRESS ANY KEY TO STOP THE NEWS AND
-RETURN TO THE MENU. Any key on the Teletype stops the broadcast and returns to
-the menu. On a single-loop machine the computer also hears its own output, so
-that echo is ignored and only a real keypress stops it. In the simulator,
-press RETURN.
+it makes a good display. It first prints PRESS BREAK TO STOP THE NEWS AND
+RETURN TO THE MENU: BREAK interrupts the broadcast, as it interrupted a sending
+station (see [The keys](#the-keys)).
+
+If BREAK cannot be detected on your setup (the calibration's BREAK step finds
+out), the news says PRESS CAR RET instead, and CAR RET stops it; other keys are
+ignored. On a single-loop machine the computer also hears its own output, so
+that echo is ignored and only a real CAR RET stops it. Pressed while a
+character prints, CAR RET can reach the computer garbled; that is recognized
+too, but if the first press is missed, press it again. In the simulator, press
+RETURN.
 
 Every download is saved in `cache/`. If the wire is down, the visitor gets the
 last news received, dated with the time it arrived, as long as it is less than
@@ -122,6 +178,20 @@ A bell that has already rung counts, so a finished photo doesn't ring again
 at the menu. Turn the bell off with `[bell] enabled = false`, or set one
 event's count to 0.
 
+## The keys
+
+Every key does the job it did when these machines were in service, so the
+station feels right to first-timers and to people who once ran one:
+
+| Key | What it does at the station |
+|---|---|
+| **CAR RET** | Returns the carriage and ends the typed line, as on Teletypes connected to computers; the station adds the line feed. CAR RET alone at a submenu goes back to the main menu. |
+| **LINE FEED** | Only feeds the paper. It never ends or changes an answer. |
+| **BREAK** | Interrupts, as it interrupted a sending station: stops any printout, or abandons the question being asked, and the station goes back to its menu. Needs `device.stop_on_break = true`, which the calibration's BREAK step sets when it sees the key. On some models BREAK locks the keyboard: press BRK RLS to type again. |
+| **WRU** (FIGS+D, ITA2 machines) | "Who are you?": the station replies with its answer-back, like an answer-back drum, then asks its question again. Set it with `station.answerback` (up to 20 characters; the station name if empty). US machines print $ on FIGS+D and have no WRU. |
+| **BELL** | Rings the bell on the machine itself; the station ignores it. |
+| **LTRS, FIGS** | Shift between letters and figures, as always. |
+
 ## Stopping a printout
 
 Anything long can be stopped, and the station keeps running:
@@ -131,8 +201,8 @@ Anything long can be stopped, and the station keeps running:
   in letters shift, and returns to the menu. Ctrl+C at the menu quits.
 - **Stop printing** on the photo page stops that visitor's own photo.
 - **BREAK key** on the Teletype, if `device.stop_on_break = true`. Off by
-  default: test it with the real converter, since on one loop the laptop may
-  read its own output back.
+  default; the calibration's BREAK step turns it on once it sees the key work
+  with your converter.
 
 Every stop is logged in `logs/station.log`; a stopped diagnostic run is
 recorded as `STOPPED` in the maintenance log.
@@ -237,6 +307,7 @@ to `config.toml`, set `mode = "serial"` and `port`, then run
 ```
 ttystation service install     # start automatically from now on
 ttystation service status
+ttystation service restart     # e.g. after an update from the computer
 ttystation service uninstall
 ```
 
@@ -262,6 +333,9 @@ On Linux, the installer says if one `sudo` command is needed to start before
 login.
 
 **Log:** messages go to `logs/service.log` in the station folder.
+
+**Updates:** after UPDATE on the Teletype, the service starts the new version
+straight away, without the usual pause.
 
 **What it needs:** the service drives the real machine, so run setup with the
 Teletype connected first. The simulator needs a terminal window to show on,

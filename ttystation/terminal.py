@@ -11,6 +11,7 @@ from collections import deque
 from contextlib import contextmanager
 from typing import Callable, Protocol
 
+from .baudot import WRU
 from .text import sanitize
 
 # A Model 15 at 60 WPM: 7.42 signal units per character at 45.45 baud.
@@ -32,9 +33,22 @@ BELL_DEFAULTS = {
 BELL_GAP = 0.4          # seconds between rings, so each one is heard
 
 
-# The reason given when a visitor stops a printout by typing (see stop_on_key).
-KEY_STOP = "a key pressed on the Teletype"
-ECHO_SETTLE = 2.0  # seconds after stop_on_key starts in which a late echo is expected
+# The keys keep their original jobs. BREAK interrupts, as it interrupted a
+# sending station: it stops a printout, or abandons a question, and the
+# station goes back to its menu. CAR RET returns the carriage and ends a typed
+# line. LINE FEED only feeds paper. WRU (FIGS+D on ITA2 machines) asks "who
+# are you?", and the station answers with its answer-back.
+BREAK_STOP = "BREAK key on the Teletype"
+# Only when BREAK cannot be detected on this setup: CAR RET stops the news
+# instead (see stop_on_return).
+RETURN_STOP = "CAR RET pressed on the Teletype"
+BREAK_SETTLE = 0.5  # after BREAK, let the open line close before listening again
+ANSWERBACK_LENGTH = 20  # an answer-back drum had about 20 positions
+ECHO_SETTLE = 2.0  # seconds after stop_on_return starts in which a late echo is expected
+ECHO_LOOKAHEAD = 4  # a code this near the front of the expected echo is echo
+ECHO_PROOF = 3      # matched codes before a CAR RET can be taken for echo
+CR_CODE = 0x08      # CAR RET in Baudot
+BLANK_CODE = 0x00   # what CAR RET often becomes when pressed mid-character (see _return_pressed)
 
 
 class PrintStopped(Exception):
@@ -210,7 +224,7 @@ class Teletype:
 
     def __init__(self, link: Link, codec_factory: Callable[[], Codec], width: int = 72,
                  cr_fill: int = 1, echo_input: bool = False, stop_on_break: bool = False,
-                 bell: dict | None = None):
+                 bell: dict | None = None, answerback: str = ""):
         self.link = link
         self.tx = codec_factory()
         self.rx = codec_factory()
@@ -218,11 +232,15 @@ class Teletype:
         self.cr_fill = cr_fill
         self.echo_input = echo_input
         self.stop_on_break = stop_on_break
+        self.answerback = sanitize(answerback, self.tx.charset)[:ANSWERBACK_LENGTH].strip()
         self.column = 0
         self.stop = StopSwitch()
         self.bell_settings = {**BELL_DEFAULTS, **(bell or {})}
-        self._stop_on_key = False
+        self._stop_on_return = False
         self._echo: deque[int] = deque(maxlen=3 * STOP_CHUNK)  # sent codes that may come back
+        self._echo_heard = 0  # codes of our own output heard back: is there a loop echo?
+        self._echo_seen: deque[int] = deque(maxlen=ECHO_LOOKAHEAD)  # echo just matched
+        self._maybe_typed = False  # a CAR RET that was typed, or the first echo heard
         self._resync_until = 0.0
         self.quiet_codes = 0  # codes printed since the last bell or keyboard input
 
@@ -261,52 +279,81 @@ class Teletype:
             self.check_stop()
             chunk = data[start:start + STOP_CHUNK]
             self.link.write(chunk)
-            self._echo.extend(chunk)  # always: an echo can arrive after stop_on_key begins
+            self._echo.extend(chunk)  # always: an echo can arrive after stop_on_return begins
 
     def check_stop(self) -> None:
         """Raise PrintStopped if a stop was requested. Programs that wait for
         something other than the keyboard call this while they wait."""
-        if self.stop_on_break and not self.stop.requested and self.link.break_received():
-            self.stop.request("BREAK key on the Teletype")
-        if self._stop_on_key and not self.stop.requested and self._key_pressed():
-            self.stop.request(KEY_STOP)
+        # While listening for CAR RET, _return_pressed reads the input itself
+        # (BREAK arrives as code 0 and stops there too); reading it here as
+        # well would swallow the echo it keeps track of.
+        if (self.stop_on_break and not self._stop_on_return and not self.stop.requested
+                and self.link.break_received()):
+            self._break_settle()
+            self.stop.request(BREAK_STOP)
+        if self._stop_on_return and not self.stop.requested and self._return_pressed():
+            self.stop.request(RETURN_STOP)
         if self.stop.requested:
             raise PrintStopped(self.stop.reason)
 
     @contextmanager
-    def stop_on_key(self):
-        """While inside, any key typed on the Teletype stops the printout
-        (PrintStopped with reason KEY_STOP). For long broadcasts a visitor
-        may want to cut short."""
+    def stop_on_return(self):
+        """While inside, CAR RET typed on the Teletype stops the printout
+        (PrintStopped with reason RETURN_STOP). Other keys are ignored. For
+        long broadcasts a visitor may want to cut short."""
         self.link.discard_input()
         # The echo of what was printed just before may still be on its way;
         # for a moment, skip anything that matches recent output.
         self._resync_until = time.monotonic() + ECHO_SETTLE
-        self._stop_on_key = True
+        self._echo_seen.clear()
+        self._maybe_typed = False
+        self._stop_on_return = True
         try:
             yield
         finally:
-            self._stop_on_key = False
+            self._stop_on_return = False
 
-    def _key_pressed(self) -> bool:
-        """True if something other than our own output arrived. On a single
-        current loop the computer hears what it sends, in order; those codes
-        are skipped. A key pressed while the machine prints garbles that
-        character, which then does not match, so it still counts."""
+    def _return_pressed(self) -> bool:
+        """True if CAR RET was typed. On a single current loop the computer
+        hears what it sends, in order; those codes are skipped. Anything else
+        was typed. Only CAR RET counts, plus BLANK: a key pressed while the
+        machine prints garbles that character, and CAR RET's single mark
+        pulse, overlapping a space, leaves an all-space BLANK. (BREAK reads as
+        BLANK too, and stopping for it is right.) A CAR RET is only taken for
+        echo once our output has been heard coming back; without a loop echo
+        (the simulator, a separate keyboard) every CAR RET was typed."""
         read = getattr(self.link, "read_waiting", None)
         data = read() if read else b""
+        if self._maybe_typed and not data:
+            return True  # no echo followed it: it was typed
         settling = time.monotonic() < self._resync_until
+        proven = self._echo_heard >= ECHO_PROOF
         for byte in data:
             code = byte & 0x1F
-            if self._echo and code == self._echo[0] & 0x1F:
-                self._echo.popleft()
+            stops = code in (CR_CODE, BLANK_CODE)
+            ahead = [c & 0x1F for c in self._echo]
+            look = ahead if settling else ahead[:ECHO_LOOKAHEAD]
+            if code in look:
+                # Echo; anything before it was lost or garbled by a keypress.
+                for _ in range(look.index(code) + 1):
+                    self._echo_seen.append(self._echo.popleft() & 0x1F)
+                if not stops:
+                    self._echo_heard += 1
+                    self._maybe_typed = False  # the echo goes on: what came before was echo too
+                elif not proven:
+                    self._maybe_typed = True   # judged at the next look
                 continue
-            if settling and code in (c & 0x1F for c in self._echo):
-                while self._echo and self._echo.popleft() & 0x1F != code:
-                    pass  # part of the echo arrived before we listened
-                continue
-            return True
+            if stops and proven and code in self._echo_seen:
+                continue  # echo, after a garbled character threw the matching ahead
+            if stops:
+                return True
         return False
+
+    def _break_settle(self) -> None:
+        """BREAK holds the line open for as long as it is pressed: wait, then
+        drop what arrived, so it is not read as typing afterwards."""
+        time.sleep(BREAK_SETTLE)
+        self.link.discard_input()
 
     def recover(self, message: str | None = "--- PRINTING STOPPED ---") -> None:
         """After a stop: drop unsent output, return the carriage, shift to
@@ -380,7 +427,10 @@ class Teletype:
         """Wait for a line ending in CAR RET. Returns None on timeout.
 
         On a single current loop the keyboard prints its own characters, so
-        nothing is echoed unless device.echo_input is set.
+        nothing is echoed unless device.echo_input is set. LINE FEED only feeds
+        the paper. BREAK abandons the question (PrintStopped, reason
+        BREAK_STOP) when stop_on_break is set. WRU gets the answer-back, and
+        the question is asked again.
         """
         self.ring_if_long()
         if prompt:
@@ -399,20 +449,38 @@ class Teletype:
             data = self.link.read(wait)
             if not data:
                 continue
+            if self.stop_on_break and 0 in data:  # BREAK: the line opened (see SerialLink)
+                self.quiet_codes = 0
+                self._break_settle()
+                raise PrintStopped(BREAK_STOP)
             for ch in self.rx.decode(data):
-                if ch in "\r\n":
-                    if ch == "\n" and not chars:
-                        continue
+                if ch == "\r":
                     self.quiet_codes = 0
                     self._end_input()
                     return "".join(chars).strip()
-                if ch == "\a":
-                    continue
+                if ch == WRU:
+                    self.quiet_codes = 0
+                    self.answer_back()
+                    if prompt:
+                        self.write(prompt)
+                    chars.clear()  # the visitor starts the answer again
+                    break
+                if ch in "\n\a\x00":
+                    continue  # LINE FEED fed the paper; BELL rang; BLANK prints nothing
                 chars.append(ch)
                 if self.echo_input:
                     self.write(ch)
                 elif not self.link.echoes_input:
                     self.column += 1
+
+    def answer_back(self) -> None:
+        """Reply to WRU the way an answer-back drum did: with the station's
+        identity, on a line of its own."""
+        self.start_line()
+        self.line(self.answerback or "NO ANSWER-BACK")
+        # On a single loop our own answer comes back as input: let it pass.
+        time.sleep(BREAK_SETTLE)
+        self.link.discard_input()
 
     def _end_input(self) -> None:
         if self.link.echoes_input:

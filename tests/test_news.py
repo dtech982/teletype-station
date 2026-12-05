@@ -45,32 +45,60 @@ class NewsProgramTests(unittest.TestCase):
 
     def test_six_full_stories_after_the_stop_hint(self):
         out = self.run_news(["A"])
-        hint = out.index("PRESS ANY KEY TO STOP THE NEWS")
+        hint = out.index("PRESS CAR RET TO STOP THE NEWS")
         self.assertLess(hint, out.index("HEADLINE A\n  SUMMARY OF STORY A."))
         self.assertIn("HEADLINE F\n  SUMMARY OF STORY F.", out)
         self.assertNotIn("HEADLINE G", out)
         self.assertNotIn("?", out.replace("\a", ""))  # no questions between stories
         self.assertTrue(out.rstrip().endswith("- 30 -"))
 
-    def test_a_key_stops_the_broadcast(self):
+    def broadcast(self, key: bytes) -> str:
+        """Run the news; the visitor presses key once two stories are out."""
         link = KeyboardLink(["A"])
-        sent_before_key = []
+        pressed = []
 
-        def read_waiting():  # the visitor presses a key once two stories are out
+        def read_waiting():
             text = BaudotCodec().decode(bytes(link.sent))
-            if "SUMMARY OF STORY B." in text and not sent_before_key:
-                sent_before_key.append(len(link.sent))
-                return BaudotCodec().encode("Q")[-1:]
+            if "SUMMARY OF STORY B." in text and not pressed:
+                pressed.append(True)
+                return key
             return b""
 
         link.read_waiting = read_waiting
         tty = Teletype(link, partial(BaudotCodec))
         with mock.patch.object(news, "fetch_feed", return_value=list(STORIES)):
             NewsProgram(self.settings, self.config).run(tty)  # returns: no exception
-        out = BaudotCodec().decode(bytes(link.sent)).replace("\r", "")
+        return BaudotCodec().decode(bytes(link.sent)).replace("\r", "")
+
+    def test_car_ret_stops_the_broadcast(self):
+        out = self.broadcast(BaudotCodec().encode("\r"))
         self.assertIn("--- NEWS STOPPED ---", out)
         self.assertNotIn("HEADLINE D", out)
         self.assertNotIn("- 30 -", out)
+
+    def test_break_stops_the_broadcast(self):
+        link = KeyboardLink(["A"])
+        pressed = []
+
+        def break_received():  # once, after two stories
+            if not pressed and "SUMMARY OF STORY B." in BaudotCodec().decode(bytes(link.sent)):
+                pressed.append(True)
+                return True
+            return False
+        link.break_received = break_received
+        tty = Teletype(link, partial(BaudotCodec), stop_on_break=True)
+        with mock.patch("ttystation.terminal.BREAK_SETTLE", 0), \
+                mock.patch.object(news, "fetch_feed", return_value=list(STORIES)):
+            NewsProgram(self.settings, self.config).run(tty)  # returns: no exception
+        out = BaudotCodec().decode(bytes(link.sent)).replace("\r", "")
+        self.assertIn("PRESS BREAK TO STOP THE NEWS", out)
+        self.assertIn("--- NEWS STOPPED ---", out)
+        self.assertNotIn("HEADLINE D", out)
+
+    def test_other_keys_do_not_stop_the_broadcast(self):
+        out = self.broadcast(BaudotCodec().encode("Q")[-1:])
+        self.assertNotIn("NEWS STOPPED", out)
+        self.assertTrue(out.rstrip().endswith("- 30 -"))
 
     def test_other_stops_still_reach_the_station(self):
         link = KeyboardLink(["A"])

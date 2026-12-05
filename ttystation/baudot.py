@@ -14,6 +14,7 @@ FIGS = 0x1B
 LTRS = 0x1F
 
 BELL = "\a"
+WRU = "\x05"  # "who are you": asks the far end for its answer-back (ASCII ENQ)
 
 # code -> (letters case, figures case). None means the code prints nothing.
 _US_TABLE: dict[int, tuple[str, str | None]] = {
@@ -51,7 +52,7 @@ _US_TABLE: dict[int, tuple[str, str | None]] = {
 # International ITA2 differs from US TTY in a few figures positions.
 _ITA2_CHANGES: dict[int, str | None] = {
     0x05: "'",
-    0x09: None,   # WRU (who are you), not printable
+    0x09: WRU,    # who are you: prints nothing, asks for the answer-back
     0x0B: BELL,
     0x0D: None,
     0x11: "+",
@@ -60,7 +61,7 @@ _ITA2_CHANGES: dict[int, str | None] = {
     0x1E: "=",
 }
 
-_CONTROLS = {"\n", "\r", " ", BELL}
+_CONTROLS = {"\n", "\r", " ", BELL, WRU}
 
 
 def table_for(variant: str) -> dict[int, tuple[str, str | None]]:

@@ -11,7 +11,7 @@ data_bits = 5
 stop_bits = 1.5
 protocol = "baudot"     # "baudot" = send raw 5-bit codes; "ascii" = the box converts ASCII itself
 echo_input = false      # leave false if typed keys print by themselves (normal on one loop)
-stop_on_break = false   # true: the BREAK key stops a printout. Test with the real converter
+stop_on_break = false   # true: BREAK interrupts (stops printouts, abandons questions). Calibration sets it
                         # first: on one loop the laptop may read its own output back.
 
 [printer]
@@ -23,6 +23,8 @@ sim_speed = 1.0         # simulator only: 1.0 is real speed, 2.0 twice as fast, 
 
 [station]
 name = "TELETYPE STATION"
+answerback = ""   # the reply to WRU (who are you), up to 20 characters; empty: the name above
+operator_code = "" # if set, typing UPDATE at the menu asks for this code first (letters and figures)
 # Programs that are switched on. Remove a name to hide it.
 programs = ["about", "news", "weather", "telegram", "photo", "hangman", "guess", "banner", "baudot"]
 # Main menu, in order: a program name, or a submenu { key, title, programs }.
@@ -56,7 +58,7 @@ attention = 1           # the visitor must act, e.g. the photo address changed
 long_seconds = 60       # after printing this long, a prompt rings once (news, about)
 
 [news]
-stories = 6             # printed in full, one after another; any key stops the broadcast
+stories = 6             # printed in full, one after another; CAR RET stops the broadcast
 max_summary_chars = 500
 timeout = 10            # seconds; a slow or dead connection gives up after this
 saved_hours = 24        # wire down: print the last news received, if this recent

@@ -7,6 +7,7 @@ import logging
 import sys
 from pathlib import Path
 
+from . import __version__
 from .config import build_teletype, load_config
 from .relay_client import lan_address
 
@@ -112,6 +113,30 @@ def _setup(args: argparse.Namespace) -> int:
     return main(["station", "--config", str(path)] + (["--sim"] if args.sim else []))
 
 
+def _update(args: argparse.Namespace) -> int:
+    """ttystation update: the same update as UPDATE on the Teletype, here."""
+    from . import service
+    from .update import update
+
+    def confirm(question: str) -> bool:
+        if args.yes:
+            return True
+        return input(f"{question.capitalize()} [Y/n] ").strip().lower() not in ("n", "no")
+
+    def tick() -> None:
+        print(".", end="", flush=True)
+
+    result = update(say=lambda text: print(text.capitalize()), show=lambda line: print(f"  {line}"),
+                    tick=tick, confirm=confirm)
+    if result != "updated":
+        return 0 if result in ("current", "cancelled") else 1
+    if service.is_installed():
+        print("Restarting the station's service so it runs the new version...")
+        return service.restart()
+    print("If the station is running, quit it and start it again to use the new version.")
+    return 0
+
+
 def _service(args: argparse.Namespace) -> int:
     from . import service
     from .config import default_config_path
@@ -119,6 +144,8 @@ def _service(args: argparse.Namespace) -> int:
         return service.uninstall()
     if args.action == "status":
         return service.status()
+    if args.action == "restart":
+        return service.restart()
     path = Path(args.config) if args.config else default_config_path()
     if not path.is_file():
         print(f"No settings found at {path}. Run ttystation setup first.")
@@ -138,6 +165,7 @@ def _parser() -> argparse.ArgumentParser:
     common.add_argument("--fast", action="store_true", help="simulator prints instantly instead of at 60 WPM")
 
     parser = argparse.ArgumentParser(prog="ttystation", description="Interactive station for a Baudot Teletype.")
+    parser.add_argument("--version", action="version", version=f"ttystation {__version__}")
     sub = parser.add_subparsers(dest="command")
     station = sub.add_parser("station", parents=[common], help="run the visitor menu (default)")
     station.add_argument("--web-port", type=int, help="port for the photo web page (default from config, 8080)")
@@ -161,19 +189,22 @@ def _parser() -> argparse.ArgumentParser:
     doctor.add_argument("--offline", action="store_true", help="skip the internet checks")
 
     service = sub.add_parser("service", help="run the station unattended: start at login, restart if it stops")
-    service.add_argument("action", choices=["install", "uninstall", "status", "run"])
+    service.add_argument("action", choices=["install", "uninstall", "status", "restart", "run"])
     service.add_argument("--config", help="path to config.toml")
 
     pr = sub.add_parser("print", parents=[common], help="print text given as arguments or on stdin")
     pr.add_argument("text", nargs="*")
 
     sub.add_parser("ports", help="list serial ports on this computer")
+
+    update = sub.add_parser("update", help="install the latest version from GitHub")
+    update.add_argument("--yes", action="store_true", help="do not ask before installing")
     return parser
 
 
 def main(argv: list[str] | None = None) -> int:
     argv = list(sys.argv[1:] if argv is None else argv)
-    if not argv or argv[0].startswith("-") and argv[0] not in ("-h", "--help"):
+    if not argv or argv[0].startswith("-") and argv[0] not in ("-h", "--help", "--version"):
         argv.insert(0, "station")
     args = _parser().parse_args(argv)
 
@@ -204,6 +235,8 @@ def main(argv: list[str] | None = None) -> int:
 
     if args.command == "setup":
         return _setup(args)
+    if args.command == "update":
+        return _update(args)
     if args.command == "service":
         return _service(args)
 
@@ -214,7 +247,8 @@ def main(argv: list[str] | None = None) -> int:
     for problem in config["problems"]:
         print(f"[config] {problem}", file=sys.stderr)
     _setup_logging(config)
-    logging.getLogger(__name__).info("starting %s with config %s", args.command, path or "defaults")
+    logging.getLogger(__name__).info("starting %s (version %s) with config %s", args.command,
+                                     __version__, path or "defaults")
     if args.command == "calibrate":
         return _calibrate(config, path, args)
     from .calibration import startup_notice
@@ -227,9 +261,15 @@ def main(argv: list[str] | None = None) -> int:
         if args.command == "station":
             from .programs import build_menu, load_programs
             from .station import Station
+            from .update import RestartRequested, restart
             services = _start_web(config, args)
             programs = load_programs(config, services)
-            Station(tty, config, programs, build_menu(config, programs)).run()
+            try:
+                Station(tty, config, programs, build_menu(config, programs)).run()
+            except RestartRequested:
+                logging.getLogger(__name__).info("restarting after an update")
+                tty.close()
+                return restart(argv)
         elif args.command == "diag":
             from .diagnostics import TESTS, run_diagnostics
             names = [n.strip() for n in args.tests.split(",")] if args.tests else list(TESTS)

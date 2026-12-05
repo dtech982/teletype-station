@@ -3,6 +3,7 @@ if it stops, and keep the computer awake.
 
     ttystation service install     # start at login/boot from now on
     ttystation service status
+    ttystation service restart     # e.g. after `ttystation update`
     ttystation service uninstall
 
 The computer's own service manager starts `ttystation service run`, a small
@@ -29,6 +30,8 @@ import sys
 import time
 from pathlib import Path
 from typing import Callable
+
+from .update import RESTART_CODE, SUPERVISED
 
 LABEL = "com.teletype-station"
 UNIT = "ttystation.service"
@@ -112,12 +115,19 @@ def supervise(command: list[str], log_file: Path, sleep: Callable[[float], None]
                 started = clock()
                 note(f"starting: {' '.join(command)}")
                 proc = subprocess.Popen(command, stdin=subprocess.DEVNULL, stdout=out,
-                                        stderr=subprocess.STDOUT)
+                                        stderr=subprocess.STDOUT,
+                                        env={**os.environ, SUPERVISED: "1"})
                 code = proc.wait()
                 proc = None
                 if code == 0 or stopping:
                     note("the station quit normally; not restarting")
                     return code
+                if code == RESTART_CODE:  # updated itself: start the new version now
+                    note("the station was updated; starting the new version")
+                    failures = 0
+                    if max_runs is not None and runs >= max_runs:
+                        return code
+                    continue
                 if clock() - started >= STABLE_AFTER:
                     failures = 0
                 delay = BACKOFF[min(failures, len(BACKOFF) - 1)]
@@ -253,6 +263,35 @@ def uninstall(say: Callable[[str], None] = print, run: Callable = _run) -> int:
         run(["schtasks", "/End", "/TN", TASK])
         run(["schtasks", "/Delete", "/TN", TASK, "/F"])
     say("Removed. The station no longer starts by itself.")
+    return 0
+
+
+def is_installed(run: Callable = _run) -> bool:
+    if sys.platform == "darwin":
+        return plist_path().is_file()
+    if sys.platform.startswith("linux"):
+        return unit_path().is_file()
+    if sys.platform == "win32":
+        return run(["schtasks", "/Query", "/TN", TASK]).returncode == 0
+    return False
+
+
+def restart(say: Callable[[str], None] = print, run: Callable = _run) -> int:
+    """Stop the running station and start it again, e.g. after an update."""
+    if not is_installed(run):
+        say("Not installed. Install with: ttystation service install")
+        return 1
+    if sys.platform == "darwin":
+        result = run(["launchctl", "kickstart", "-k", f"gui/{os.getuid()}/{LABEL}"])
+    elif sys.platform.startswith("linux"):
+        result = run(["systemctl", "--user", "restart", UNIT])
+    else:
+        run(["schtasks", "/End", "/TN", TASK])
+        result = run(["schtasks", "/Run", "/TN", TASK])
+    if result.returncode != 0:
+        say(f"Could not restart: {(result.stderr or result.stdout).strip()}")
+        return 1
+    say("Restarted.")
     return 0
 
 

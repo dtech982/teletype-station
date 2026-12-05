@@ -31,6 +31,8 @@ DEFAULTS: dict = {
     },
     "station": {
         "name": "TELETYPE STATION",
+        "answerback": "",   # the reply to WRU (who are you), up to 20 characters; empty: the name
+        "operator_code": "",  # if set, UPDATE typed at the menu asks for it first
         # Programs that are switched on. station.menu decides where they appear.
         "programs": ["about", "news", "weather", "telegram", "photo", "hangman", "guess",
                      "banner", "baudot"],
@@ -58,7 +60,7 @@ DEFAULTS: dict = {
         "long_seconds": 60,     # printing at least this long before a prompt rings once
     },
     "news": {
-        "stories": 6,             # printed in full, one after another; any key stops
+        "stories": 6,             # printed in full, one after another; CAR RET stops
         "max_summary_chars": 500,
         "timeout": 10,            # seconds, the whole download included
         "saved_hours": 24,        # wire down: offer saved news up to this old
@@ -237,4 +239,5 @@ def build_teletype(config: dict, force_sim: bool = False, fast: bool = False) ->
     return Teletype(link, factory, width=prn["width"], cr_fill=prn["cr_fill"],
                     echo_input=dev["echo_input"],
                     stop_on_break=dev["stop_on_break"] and mode == "serial",
-                    bell=config.get("bell"))
+                    bell=config.get("bell"),
+                    answerback=config["station"]["answerback"] or config["station"]["name"])

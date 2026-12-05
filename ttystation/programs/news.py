@@ -1,8 +1,10 @@
 """News from RSS or Atom feeds, printed like wire copy.
 
 The machine prints the latest stories in full, one after another, the way a
-wire printer did; left alone it makes a good display. Any key on the
-Teletype stops the broadcast and returns to the menu. Each download is kept
+wire printer did; left alone it makes a good display. BREAK interrupts the
+broadcast and returns to the menu, as BREAK interrupted a sending station.
+Where BREAK cannot be detected (see the calibration's BREAK step), CAR RET
+stops it instead. Each download is kept
 on disk, so when the internet is down the visitor still gets the last news
 received, marked with the time it arrived.
 """
@@ -12,13 +14,14 @@ from __future__ import annotations
 import json
 import logging
 import re
+from contextlib import nullcontext
 import xml.etree.ElementTree as ET
 from dataclasses import asdict, dataclass
 from datetime import datetime, timedelta
 from pathlib import Path
 
 from ..net import fetch
-from ..terminal import KEY_STOP, PrintStopped, Teletype
+from ..terminal import BREAK_STOP, RETURN_STOP, PrintStopped, Teletype
 from ..text import clean_html, stamp, trim
 from .base import Program
 
@@ -27,7 +30,8 @@ log = logging.getLogger(__name__)
 # Letters for choosing a wire. Letters, not digits: digits need the FIGS key,
 # which visitors will not know to press.
 LETTERS = "ABCDEFGHIJKLMNOPQRSTUVWXYZ"
-STOP_HINT = "PRESS ANY KEY TO STOP THE NEWS AND RETURN TO THE MENU."
+STOP_HINT = "PRESS BREAK TO STOP THE NEWS AND RETURN TO THE MENU."
+RETURN_HINT = "PRESS CAR RET TO STOP THE NEWS AND RETURN TO THE MENU."  # BREAK not detected
 
 
 @dataclass
@@ -106,15 +110,15 @@ class NewsProgram(Program):
         stories, received = got
         tty.newline()
         tty.line(f"{feed['name']}  {stamp(received)}")
-        tty.paragraph(STOP_HINT)
+        tty.paragraph(STOP_HINT if tty.stop_on_break else RETURN_HINT)
         tty.newline()
         try:
-            with tty.stop_on_key():
+            with tty.stop_on_return() if not tty.stop_on_break else nullcontext():
                 for story in stories[: self.settings["stories"]]:
                     self.story(tty, story)
                 tty.line("- 30 -")
         except PrintStopped as stop:
-            if stop.reason != KEY_STOP:
+            if stop.reason not in (BREAK_STOP, RETURN_STOP):
                 raise  # Ctrl+C, the photo page...: the station handles those
             tty.recover("--- NEWS STOPPED ---")
 

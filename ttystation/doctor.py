@@ -25,8 +25,9 @@ class Result:
 
 
 def check_python() -> list[Result]:
+    from . import __version__
     v = sys.version_info
-    found = f"Python {v.major}.{v.minor}.{v.micro}"
+    found = f"Teletype Station {__version__} on Python {v.major}.{v.minor}.{v.micro}"
     if v < (3, 11):
         return [Result(FAIL, f"{found} is too old", "Install Python 3.11 or newer (see the README).")]
     return [Result(OK, found)]
@@ -118,9 +119,24 @@ def check_web_port(config: dict) -> list[Result]:
     return [Result(OK, f"Photo page port {port} is free")]
 
 
+def check_version(latest: Callable[[], str] | None = None) -> list[Result]:
+    from . import __version__
+    from .net import FetchError
+    from .update import latest_version, version_key
+    try:
+        newest = (latest or latest_version)()
+    except FetchError:
+        return [Result(WARN, f"Version {__version__}; could not check for a newer one",
+                       "Check the internet connection.")]
+    if version_key(newest) > version_key(__version__):
+        return [Result(WARN, f"Version {__version__}; version {newest} is available",
+                       "Run: ttystation update (or type UPDATE at the station's menu)")]
+    return [Result(OK, f"Version {__version__}, the latest")]
+
+
 def check_internet(config: dict) -> list[Result]:
     from .net import FetchError, fetch
-    out = []
+    out = check_version()
     feeds = config["news"].get("feeds") or []
     if "news" in config["station"]["programs"] and feeds:
         bad = []

@@ -42,11 +42,13 @@ class FakeLink:
 
 
 class KeyboardLink(FakeLink):
-    """Delivers one typed line per read, as a visitor would."""
+    """Delivers one typed line per read, as a visitor would. Bytes are
+    delivered as they are (BREAK, WRU...)."""
 
-    def __init__(self, lines):
+    def __init__(self, lines, codec=BaudotCodec):
         super().__init__()
-        self.lines = [BaudotCodec().encode(line + "\r") for line in lines]
+        self.lines = [line if isinstance(line, bytes) else codec().encode(line + "\r")
+                      for line in lines]
 
     def read(self, timeout):
         return self.lines.pop(0) if self.lines else b""
@@ -315,11 +317,11 @@ class MenuTests(unittest.TestCase):
         with self.assertRaises(SystemExit):
             self.build()
 
-    def run_station(self, typed):
+    def run_station(self, typed, **tty_options):
         from ttystation.station import Station
         programs, menu = self.build()
         link = KeyboardLink(typed)
-        tty = Teletype(link, partial(BaudotCodec))
+        tty = Teletype(link, partial(BaudotCodec), **tty_options)
         with self.assertRaises(EOFError):
             with unittest.mock.patch.object(Station, "run_program", lambda s, p: tty.line(f"RAN {p.title}")):
                 original = tty.read_line
@@ -347,6 +349,59 @@ class MenuTests(unittest.TestCase):
         self.assertIn("PRINT YOUR PHOTO", out)
         self.assertEqual(out.count("  A  ABOUT THIS MACHINE"), 3)  # start, back, after About
         self.assertIn("RAN ABOUT THIS MACHINE", out)
+
+    def test_break_at_main_menu_starts_over(self):
+        with unittest.mock.patch("ttystation.terminal.BREAK_SETTLE", 0):
+            out = self.run_station([b"\x00", "A"], stop_on_break=True)
+        self.assertEqual(out.count("  A  ABOUT THIS MACHINE"), 3)  # start, after BREAK, after About
+        self.assertIn("RAN ABOUT THIS MACHINE", out)
+
+    def test_break_in_submenu_returns_to_main(self):
+        with unittest.mock.patch("ttystation.terminal.BREAK_SETTLE", 0):
+            out = self.run_station(["P", b"\x00", "A"], stop_on_break=True)
+        self.assertEqual(out.count("  A  ABOUT THIS MACHINE"), 3)
+        self.assertIn("RAN ABOUT THIS MACHINE", out)
+
+
+class KeyTests(unittest.TestCase):
+    """Each Teletype key keeps its original job."""
+
+    def setUp(self):
+        patcher = unittest.mock.patch("ttystation.terminal.BREAK_SETTLE", 0)
+        patcher.start()
+        self.addCleanup(patcher.stop)
+
+    def test_line_feed_only_feeds_paper(self):
+        tty = Teletype(KeyboardLink([BaudotCodec().encode("A\nB\r")]), partial(BaudotCodec))
+        self.assertEqual(tty.read_line("NAME? "), "AB")
+
+    def test_break_abandons_a_question(self):
+        from ttystation.terminal import BREAK_STOP, PrintStopped
+        tty = Teletype(KeyboardLink([b"\x00", "A"]), partial(BaudotCodec), stop_on_break=True)
+        with self.assertRaises(PrintStopped) as stop:
+            tty.read_line("NAME? ")
+        self.assertEqual(stop.exception.reason, BREAK_STOP)
+
+    def test_break_ignored_when_not_set_up(self):
+        tty = Teletype(KeyboardLink([b"\x00", "A"]), partial(BaudotCodec))
+        self.assertEqual(tty.read_line("NAME? "), "A")
+
+    def test_wru_gets_the_answer_back(self):
+        ita2 = partial(BaudotCodec, "ita2")
+        link = KeyboardLink([ita2().encode("X") + ita2().encode("\x05"), "A"], codec=ita2)
+        tty = Teletype(link, ita2, answerback="MUSEUM STATION 1")
+        self.assertEqual(tty.read_line("NAME? "), "A")  # the X before WRU is dropped
+        out = BaudotCodec("ita2").decode(bytes(link.sent))
+        self.assertEqual(out, "NAME? \r\nMUSEUM STATION 1\r\nNAME? \r\n")
+
+    def test_answer_back_fits_the_drum(self):
+        tty = Teletype(FakeLink(), partial(BaudotCodec), answerback="the long-named teletype station")
+        self.assertEqual(tty.answerback, "THE LONG-NAMED TELET")
+
+    def test_us_figures_d_is_a_dollar_sign(self):
+        us = BaudotCodec()
+        tty = Teletype(KeyboardLink([us.encode("$5\r")]), partial(BaudotCodec))
+        self.assertEqual(tty.read_line(), "$5")
 
 
 class AboutTests(unittest.TestCase):
@@ -479,39 +534,88 @@ class LaggingEchoLink(EchoLink):
         self.in_flight = data
 
 
-class StopOnKeyTests(unittest.TestCase):
+class StopOnReturnTests(unittest.TestCase):
     TEXT = "THE QUICK BROWN FOX JUMPED OVER THE LAZY DOG'S BACK 1234567890. " * 3
 
     def test_own_echo_does_not_stop(self):
         link = EchoLink()
         tty = Teletype(link, partial(BaudotCodec))
-        with tty.stop_on_key():
+        with tty.stop_on_return():
             tty.paragraph(self.TEXT)
         self.assertIn("1234567890", BaudotCodec().decode(bytes(link.sent)))
 
-    def test_key_among_the_echo_stops(self):
-        from ttystation.terminal import KEY_STOP, PrintStopped
-        link = EchoLink()
-        tty = Teletype(link, partial(BaudotCodec))
+    def press(self, link, change):
+        """Change what comes back once some text has printed: a keypress."""
         original = link.write
 
         def write(data):
             original(data)
             if len(link.sent) > 30 and not getattr(link, "pressed", False):
                 link.pressed = True
-                link.waiting[-1] ^= 0x07  # a key pressed mid-character garbles it
+                change(link.waiting)
         link.write = write
+
+    def assert_stops(self, link):
+        from ttystation.terminal import RETURN_STOP, PrintStopped
+        tty = Teletype(link, partial(BaudotCodec))
         with self.assertRaises(PrintStopped) as stop:
-            with tty.stop_on_key():
+            with tty.stop_on_return():
                 tty.paragraph(self.TEXT)
-        self.assertEqual(stop.exception.reason, KEY_STOP)
+        self.assertEqual(stop.exception.reason, RETURN_STOP)
         self.assertLess(len(link.sent), 60)
+
+    def assert_keeps_printing(self, link):
+        tty = Teletype(link, partial(BaudotCodec))
+        with tty.stop_on_return():
+            tty.paragraph(self.TEXT)
+        self.assertIn("1234567890", BaudotCodec().decode(bytes(link.sent)))
+
+    def test_car_ret_between_characters_stops(self):
+        link = EchoLink()
+        self.press(link, lambda waiting: waiting.append(0x08))
+        self.assert_stops(link)
+
+    def test_car_ret_garbled_mid_character_stops(self):
+        link = EchoLink()
+
+        def garble(waiting):
+            waiting[-1] = 0x00  # CAR RET's one mark pulse lost against spaces
+        self.press(link, garble)
+        self.assert_stops(link)
+
+    def test_other_keys_do_not_stop(self):
+        link = EchoLink()
+        self.press(link, lambda waiting: waiting.append(0x03))  # A typed between characters
+        self.assert_keeps_printing(link)
+        link = EchoLink()
+
+        def garble(waiting):
+            waiting[-2] = 0x1B if waiting[-2] != 0x1B else 0x1F  # another key garbles a character
+        self.press(link, garble)
+        self.assert_keeps_printing(link)
+
+    def test_echoed_car_ret_after_garble_does_not_stop(self):
+        link = EchoLink()
+        tty = Teletype(link, partial(BaudotCodec), width=20)  # narrow: many CAR RETs
+        original = link.write
+
+        def write(data):
+            original(data)
+            cr = data.find(0x08)
+            if len(link.sent) > 30 and cr >= 2 and not getattr(link, "garbled", False):
+                link.garbled = True  # a keypress turns the code before CAR RET into CAR RET
+                link.waiting[len(link.waiting) - len(data) + cr - 2] = 0x08
+        link.write = write
+        with tty.stop_on_return():
+            tty.paragraph(self.TEXT)
+        self.assertTrue(link.garbled)
+        self.assertIn("1234567890", BaudotCodec().decode(bytes(link.sent)))
 
     def test_late_echo_of_earlier_output_does_not_stop(self):
         link = LaggingEchoLink()
         tty = Teletype(link, partial(BaudotCodec))
-        tty.line("PRESS ANY KEY TO STOP THE NEWS AND RETURN TO THE MENU.")
-        with tty.stop_on_key():
+        tty.line("PRESS CAR RET TO STOP THE NEWS AND RETURN TO THE MENU.")
+        with tty.stop_on_return():
             tty.paragraph(self.TEXT)
         self.assertIn("1234567890. THE", BaudotCodec().decode(bytes(link.sent)).replace("\r\n", " "))
 
@@ -519,7 +623,7 @@ class StopOnKeyTests(unittest.TestCase):
         link = EchoLink()
         link.waiting += b"\x03"  # typed before: discarded on entry
         tty = Teletype(link, partial(BaudotCodec))
-        tty.line("MENU")  # not inside stop_on_key: never checks
-        with tty.stop_on_key():
+        tty.line("MENU")  # not inside stop_on_return: never checks
+        with tty.stop_on_return():
             tty.line("NEWS")
         self.assertIn("NEWS", BaudotCodec().decode(bytes(link.sent)))

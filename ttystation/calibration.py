@@ -443,9 +443,11 @@ class Calibration:
         self.fresh_line()
         self.set("device", "stop_on_break", seen)
         if seen:
-            self.say("BREAK seen. Pressing BREAK will stop any printout.")
+            self.say("BREAK seen. As on the old networks, BREAK now interrupts the station:\n"
+                     "it stops any printout or question and goes back to the menu.")
         else:
-            self.say("BREAK not seen. Ctrl+C on the laptop remains the way to stop a printout.")
+            self.say("BREAK not seen. CAR RET will stop the news instead, and Ctrl+C on the\n"
+                     "laptop stops any printout.")
         self.record("break", "PASS" if seen else "INFO", "detected" if seen else "not detected")
 
     def step_feed(self) -> None:

@@ -4,15 +4,20 @@ from __future__ import annotations
 
 import logging
 import sys
+from contextlib import contextmanager
 
+from . import __version__
 from .programs import Category, Program
 from .terminal import PrintStopped, Teletype
 from .text import stamp
+from .update import RestartRequested, brief, update
 
 log = logging.getLogger(__name__)
 
 
 HINT = "TYPE A LETTER, THEN CAR RET."
+# Typed in full at the main menu; not shown on it.
+OPERATOR_COMMANDS = ("VERSION", "UPDATE")
 
 
 def key_list(entries) -> str:
@@ -36,7 +41,7 @@ class Station:
         tty.start_line()
         tty.rule()
         tty.line(self.config["station"]["name"])
-        tty.line(stamp())
+        tty.line(f"{stamp()}   SOFTWARE VERSION {__version__}")
         tty.rule()
 
     def menu(self, entries=None, heading: str | None = None, hint: str = HINT) -> None:
@@ -55,9 +60,16 @@ class Station:
         while True:
             if show_menu:
                 self.menu()
-            choice = self.tty.read_line("SELECTION: ")
+            choice = self.ask("SELECTION: ")
+            if choice is None:  # BREAK: start over at the top
+                show_menu = True
+                continue
             if not choice:  # CAR RET alone: print the menu again
                 show_menu = True
+                continue
+            command = choice.replace(" ", "")
+            if command in OPERATOR_COMMANDS:
+                show_menu = self.operator(command)
                 continue
             entry = self.by_key.get(choice[0])
             if entry is None:
@@ -80,8 +92,8 @@ class Station:
         self.menu(category.items, heading=category.title,
                   hint="TYPE A LETTER, OR JUST CAR RET. FOR THE MAIN MENU.")
         while True:
-            choice = tty.read_line("SELECTION: ", timeout=self.submenu_timeout)
-            if not choice:
+            choice = self.ask("SELECTION: ", timeout=self.submenu_timeout)
+            if not choice:  # CAR RET alone, no answer, or BREAK
                 return
             program = by_key.get(choice[0])
             if program is not None:
@@ -89,6 +101,62 @@ class Station:
                 self.run_program(program)
                 return
             tty.line(f"NOT UNDERSTOOD. TYPE {key_list(category.items)}, OR JUST CAR RET.")
+
+    def ask(self, prompt: str, timeout: float | None = None) -> str | None:
+        """A menu question. BREAK abandons it, as it would a program: None,
+        and the caller goes back to the main menu."""
+        try:
+            return self.tty.read_line(prompt, timeout=timeout)
+        except PrintStopped:
+            self.tty.recover(None)
+            return None
+
+    def operator(self, command: str) -> bool:
+        """VERSION or UPDATE, typed at the main menu. Returns whether to
+        print the menu again. A finished update raises RestartRequested."""
+        tty = self.tty
+        if command == "VERSION":
+            tty.line(f"TELETYPE STATION SOFTWARE, VERSION {__version__}.")
+            return False
+        code = str(self.config["station"].get("operator_code", "")).strip().upper()
+        try:
+            if code and (tty.read_line("OPERATOR CODE: ", timeout=60) or "").upper() != code:
+                tty.line("NOT UNDERSTOOD.")
+                return False
+            tty.newline()
+
+            def show(line: str) -> None:  # the installer's milestones, one line each
+                line = brief(line)
+                if line:
+                    tty.start_line()
+                    tty.line(line[: tty.width - 8])  # room for words the machine spells out
+
+            def confirm(question: str) -> bool:
+                answer = tty.read_line(f"{question} TYPE YES OR NO: ", timeout=120) or ""
+                return answer.startswith("Y")
+
+            def say(text: str) -> None:
+                tty.start_line()
+                tty.paragraph(text)
+
+            @contextmanager
+            def installing():  # BREAK must not leave an install half done
+                saved, tty.stop_on_break = tty.stop_on_break, False
+                try:
+                    yield
+                finally:
+                    tty.stop_on_break = saved
+
+            result = update(say, show, tick=lambda: tty.write("."), confirm=confirm,
+                            check=tty.check_stop, installing=installing)
+        except PrintStopped:
+            tty.recover("--- UPDATE STOPPED. NOTHING WAS CHANGED. ---")
+            return True
+        if result == "updated":
+            say("RESTARTING WITH THE NEW VERSION...")
+            tty.ring("done")
+            raise RestartRequested
+        return True
 
     def run_program(self, program: Program) -> None:
         """Run one menu program. A stop request, or Ctrl+C on the laptop, ends
