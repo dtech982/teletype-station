@@ -55,7 +55,8 @@ class PhotoProgram(Program):
                 except RelayError as exc:
                     log.warning("relay registration failed: %s", exc)
             if board is None:
-                _operator("internet relay unavailable or slow; using the local Wi-Fi page")
+                _operator(f"not using the internet relay: {relay.problem or 'it could not take the photo'}; "
+                          "using the local Wi-Fi page")
         if board is None:
             if local is None:
                 tty.line("PHOTO PRINTING IS NOT AVAILABLE RIGHT NOW. SORRY.")

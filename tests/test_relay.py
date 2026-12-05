@@ -252,14 +252,21 @@ class RelayClientTests(unittest.TestCase):
             status = server.server.RequestHandlerClass.relay.status("x", code)
             self.assertEqual(status["status"], "done")
 
-    def test_wrong_token_is_unhealthy(self):
+    def test_wrong_token_is_unhealthy_and_says_so(self):
         with RelayServer() as server:
-            self.assertFalse(RelayBoard(server.url, "wrong").healthy())
+            board = RelayBoard(server.url, "wrong")
+            self.assertFalse(board.healthy())
+            self.assertIn("rejected the token", board.problem)
+            board = RelayBoard(server.url, f" {TOKEN}\n")  # pasted with a space and line break
+            self.assertTrue(board.healthy())
+            self.assertEqual(board.problem, "")
 
     def test_unreachable_is_unhealthy_fast(self):
         started = time.monotonic()
-        self.assertFalse(board_for(dead_url(), check_timeout=1).healthy())
+        board = board_for(dead_url(), check_timeout=1)
+        self.assertFalse(board.healthy())
         self.assertLess(time.monotonic() - started, 2)
+        self.assertIn("could not be reached", board.problem)
 
     def test_slow_relay_counts_as_unhealthy(self):
         board = board_for("http://127.0.0.1:1", check_timeout=0.2)
@@ -267,6 +274,7 @@ class RelayClientTests(unittest.TestCase):
             started = time.monotonic()
             self.assertFalse(board.healthy())
             self.assertLess(time.monotonic() - started, 0.6)
+            self.assertEqual(board.problem, "the relay did not answer within 0.2 seconds")
 
     def test_wait_reports_offline(self):
         with RelayServer() as server:

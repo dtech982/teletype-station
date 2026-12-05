@@ -36,6 +36,13 @@ MACHINE_ONLY = {"port", "calibrate", "test"}
 PLUG_WAIT = 10  # seconds to wait for a port to appear after plugging in
 
 
+
+def relay_problem(url: str, token: str) -> str:
+    """Why the relay will not work with this token, or "" if it does."""
+    from .relay_client import RelayBoard
+    board = RelayBoard(url, token, check_timeout=8)
+    return "" if board.healthy() else board.problem
+
 class SetupAbort(Exception):
     """Setup cannot continue until something is fixed."""
 
@@ -58,12 +65,14 @@ class Setup:
                  open_port: Callable[[str, float], str | None] = port_problem,
                  find_place: Callable[[str], list[dict]] = geocode,
                  run_doctor: Callable[[dict, Path], int] | None = None,
-                 sleep: Callable[[float], None] = time.sleep):
+                 sleep: Callable[[float], None] = time.sleep,
+                 check_token: Callable[[str, str], str] | None = None):
         self.path = Path(config_path)
         self.progress_file = self.path.parent / ".setup-progress.json"
         self.open_tty = open_tty
         self._ask, self._say, self._secret = ask, say, secret
         self.ports, self.open_port, self.find_place = ports, open_port, find_place
+        self.check_token = check_token or relay_problem
         self.run_doctor = run_doctor
         self.sleep = sleep
         self.config: dict = {}
@@ -216,13 +225,47 @@ class Setup:
                             f"address when the internet is down [{cfg['photo']['wifi_name'] or 'none'}]:")
             if wifi:
                 self.updates[("photo", "wifi_name")] = sanitize(wifi, charset).strip()
-            if cfg["relay"]["token"]:
-                self.say("A relay token for printing photos from any phone is already set; keeping it.")
-            else:
-                token = self._secret("[setup] Relay token, to print photos from any phone (paste it; it will\n"
-                                     "[setup] not show). Press Enter to skip: ").strip()
-                if token:
-                    self.updates[("relay", "token")] = token
+            self.ask_token()
+
+    def ask_token(self) -> None:
+        """The relay token, checked with the relay as soon as it is given. The
+        prompt hides what is pasted, so a wrong paste would go unseen."""
+        url, existing = self.config["relay"]["url"], self.config["relay"]["token"].strip()
+        if existing:
+            problem = self.check_token(url, existing)
+            if not problem:
+                self.say("The relay token is set, and the relay accepts it.")
+                return
+            if "token" not in problem:
+                self.say(f"A relay token is set, but it could not be checked now ({problem}); keeping it.")
+                return
+            self.say("The relay token in the settings does not work: the relay rejects it.")
+        for _ in range(3):
+            token = self._secret("[setup] Relay token, to print photos from any phone (paste it; it will\n"
+                                 "[setup] not show). Press Enter to skip: ").strip()
+            if not token:
+                if existing:
+                    self.say("Keeping the old token. Photos use the Wi-Fi page until it is fixed.")
+                return
+            if len(token) < 16 or any(ch.isspace() for ch in token):
+                self.say("That does not look like the token: it is one long run of letters and figures,\n"
+                         "with no spaces. Copy STATION_TOKEN from Vercel (Settings, Environment\n"
+                         "Variables) and paste it again.")
+                continue
+            problem = self.check_token(url, token)
+            if not problem:
+                self.updates[("relay", "token")] = token
+                self.say("The relay accepts the token.")
+                return
+            if "token" in problem:
+                self.say("The relay rejects that token. Copy STATION_TOKEN from Vercel (Settings,\n"
+                         "Environment Variables) and paste it again.")
+                continue
+            self.updates[("relay", "token")] = token
+            self.say(f"Could not check the token now ({problem}); saving it.\n"
+                     "ttystation doctor checks it again later.")
+            return
+        self.say("Skipping the token for now. Photos use the Wi-Fi page; run setup again to add it.")
 
     def choose_place(self) -> None:
         w = self.config["weather"]

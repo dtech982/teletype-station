@@ -195,12 +195,19 @@ def check_internet(config: dict) -> list[Result]:
     relay = config["relay"]
     if relay["enabled"] and relay["token"] and "photo" in config["station"]["programs"]:
         from .relay_client import RelayBoard
-        if RelayBoard(relay["url"], relay["token"], check_timeout=8).healthy():
+        board = RelayBoard(relay["url"], relay["token"], check_timeout=8)
+        if board.healthy():
             out.append(Result(OK, f"Photo relay {relay['url']} answers and accepts the token"))
         else:
-            out.append(Result(WARN, f"Photo relay {relay['url']} is not usable",
-                              "Check the internet, and that relay.token matches STATION_TOKEN on Vercel. "
-                              "Photos fall back to the Wi-Fi page meanwhile."))
+            if "token" in board.problem:
+                fix = ("Copy STATION_TOKEN from Vercel (Settings, Environment Variables) into "
+                       "relay.token in config.toml, then restart the station.")
+            elif "error" in board.problem:
+                fix = "Check the relay's storage and logs on Vercel, then redeploy."
+            else:
+                fix = "Check the internet connection, and that relay.url is right."
+            out.append(Result(WARN, f"Photo relay not usable: {board.problem}",
+                              fix + " Photos use the Wi-Fi page meanwhile."))
     elif "photo" in config["station"]["programs"]:
         out.append(Result(INFO, "No relay token: phones must be on the station's Wi-Fi to send photos",
                           "Optional: set relay.token (see the README)."))

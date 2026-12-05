@@ -23,7 +23,12 @@ log = logging.getLogger(__name__)
 
 
 class RelayError(Exception):
-    """The relay could not be reached or refused the request."""
+    """The relay could not be reached or refused the request. status: the
+    HTTP status if the relay answered, else None."""
+
+    def __init__(self, message: str, status: int | None = None):
+        super().__init__(message)
+        self.status = status
 
 
 def lan_address() -> str | None:
@@ -48,7 +53,8 @@ class RelayBoard:
                  clock: Callable[[], float] = time.monotonic, public_url: str | None = None):
         self.url = url.rstrip("/")
         self.public_url = public_url or self.url  # the address printed for visitors
-        self.token = token
+        self.token = token.strip()  # a pasted token often brings a space or line break along
+        self.problem = ""  # why the last health check failed, in plain words
         self.limits = limits or Limits()
         self.timeout = timeout
         self.check_timeout = check_timeout
@@ -74,7 +80,7 @@ class RelayBoard:
                 message = json.load(exc).get("error", "")
             except Exception:
                 message = ""
-            raise RelayError(f"relay answered {exc.code} {message}".strip()) from None
+            raise RelayError(f"relay answered {exc.code} {message}".strip(), exc.code) from None
         except (OSError, ValueError) as exc:  # no network, timeout, bad reply
             raise RelayError(f"relay unreachable: {exc}") from None
 
@@ -87,18 +93,27 @@ class RelayBoard:
 
         def check() -> None:
             try:
-                result.append(self._call({"action": "health"}, timeout=self.check_timeout).get("ok") is True)
+                ok = self._call({"action": "health"}, timeout=self.check_timeout).get("ok") is True
+                problems.append("" if ok else "the relay gave an unexpected answer")
             except RelayError as exc:
                 log.warning("relay check failed: %s", exc)
-                result.append(False)
+                if exc.status == 401:
+                    problems.append("the relay rejected the token: relay.token does not match "
+                                    "STATION_TOKEN on Vercel")
+                elif exc.status is not None:
+                    problems.append(f"the relay answered with an error ({exc})")
+                else:
+                    problems.append(f"the relay could not be reached ({exc})")
 
+        problems: list[str] = []
         thread = threading.Thread(target=check, daemon=True, name="relay-check")
         thread.start()
         thread.join(self.check_timeout)
-        if not result:
+        if not problems:
             log.warning("relay did not answer within %.1f s; using local Wi-Fi instead", self.check_timeout)
-            return False
-        return result[0]
+            problems.append(f"the relay did not answer within {self.check_timeout:g} seconds")
+        self.problem = problems[0]
+        return not self.problem
 
     # Same steps as JobBoard
 

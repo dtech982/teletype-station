@@ -48,7 +48,8 @@ def _start_web(config: dict, args: argparse.Namespace) -> dict:
                            poll_seconds=relay_cfg["poll_seconds"],
                            offline_after=relay_cfg["offline_after"])
         services["relay"] = relay
-        state = "reachable" if relay.healthy() else "NOT reachable now (Wi-Fi fallback will be used)"
+        state = ("reachable" if relay.healthy() else
+                 f"NOT usable now: {relay.problem} (Wi-Fi fallback will be used)")
         print(f"[relay] {relay_cfg['url']}: {state}", file=sys.stderr)
 
     # This computer's own page: the fallback when there is a relay

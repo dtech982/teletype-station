@@ -139,6 +139,10 @@ class SetupTests(unittest.TestCase):
         self.path = self.dir / "config.toml"
         self.link = ScriptLink()
         self.ports_seen = [{"/dev/cu.bluetooth": ""}, {"/dev/cu.bluetooth": "", "/dev/cu.usbserial-1": "FT232R"}]
+        self.good_token = "GOOD-TOKEN-0123456789"
+
+    def check_token(self, url, token):
+        return "" if token == self.good_token else "the relay rejected the token"
 
     def make(self, answers, token="", places=None):
         answers = list(answers)
@@ -159,7 +163,8 @@ class SetupTests(unittest.TestCase):
         self.answers = answers
         return Setup(self.path, open_tty, ask=ask, say=self.said.append, secret=lambda p: token,
                      ports=ports, open_port=lambda p, b: None,
-                     find_place=lambda town: places or [], sleep=lambda s: None)
+                     find_place=lambda town: places or [], sleep=lambda s: None,
+                     check_token=self.check_token)
 
     def saved(self):
         return tomllib.loads(self.path.read_text())
@@ -176,7 +181,7 @@ class SetupTests(unittest.TestCase):
     def test_finds_the_port_that_appears(self):
         places = [{"name": "Boston", "region": "Massachusetts", "country": "US",
                    "latitude": 42.3584, "longitude": -71.0598}]
-        wizard = self.make(["y", "y", "", "", "", "Boston", "1", "GUEST"], token="secret", places=places)
+        wizard = self.make(["y", "y", "", "", "", "Boston", "1", "GUEST"], token=self.good_token, places=places)
         with mock.patch.object(Setup, "step_calibrate"), mock.patch.object(Setup, "step_test"), \
                 mock.patch.object(Setup, "step_ready"):
             wizard.run()
@@ -185,10 +190,11 @@ class SetupTests(unittest.TestCase):
         self.assertEqual(data["device"]["port"], "/dev/cu.usbserial-1")
         self.assertEqual(data["weather"]["place"], "BOSTON, MASSACHUSETTS")
         self.assertEqual(data["photo"]["wifi_name"], "GUEST")
-        self.assertEqual(data["relay"]["token"], "secret")
+        self.assertEqual(data["relay"]["token"], self.good_token)
         self.assertTrue(any("Found it: /dev/cu.usbserial-1" in s for s in self.said))
 
     def test_existing_settings_and_comments_survive(self):
+        self.good_token = "keep"
         self.path.write_text('# my notes\n[relay]\ntoken = "keep"   # secret\n')
         wizard = self.make(["n", "", "", "", "n"])
         wizard.run()
@@ -213,6 +219,42 @@ class SetupTests(unittest.TestCase):
         wizard = self.make(["c", "B STATION", "", "", "n"])  # details asked again
         wizard.run()
         self.assertEqual(self.saved()["station"]["name"], "B STATION")
+
+    def token_step(self, pasted, existing="", problem=None):
+        wizard = self.make([])
+        wizard.config = copy.deepcopy(DEFAULTS)
+        wizard.config["relay"]["token"] = existing
+        wizard.updates = {}
+        pasted = list(pasted)
+        wizard._secret = lambda prompt: pasted.pop(0) if pasted else ""
+        if problem is not None:
+            wizard.check_token = lambda url, token: problem
+        wizard.ask_token()
+        return wizard.updates.get(("relay", "token")), "\n".join(self.said)
+
+    def test_pasted_command_is_not_taken_for_a_token(self):
+        saved, said = self.token_step(["cd ~/TeletypeStation", self.good_token])
+        self.assertEqual(saved, self.good_token)
+        self.assertIn("does not look like the token", said)
+        self.assertIn("The relay accepts the token.", said)
+
+    def test_rejected_token_is_asked_again(self):
+        saved, said = self.token_step(["WRONG-TOKEN-0123456789", "", ])
+        self.assertIsNone(saved)
+        self.assertIn("The relay rejects that token", said)
+
+    def test_existing_token_is_checked_before_keeping(self):
+        saved, said = self.token_step([], existing=self.good_token)
+        self.assertIsNone(saved)
+        self.assertIn("the relay accepts it", said)
+        saved, said = self.token_step([self.good_token], existing="cd ~/TeletypeStation")
+        self.assertEqual(saved, self.good_token)
+        self.assertIn("does not work: the relay rejects it", said)
+
+    def test_token_saved_when_it_cannot_be_checked(self):
+        saved, said = self.token_step([self.good_token], problem="the relay could not be reached (offline)")
+        self.assertEqual(saved, self.good_token)
+        self.assertIn("Could not check the token now", said)
 
     def test_damaged_config_can_be_set_aside(self):
         self.path.write_text("[printer\n")
