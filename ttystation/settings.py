@@ -181,6 +181,14 @@ class TelexSettings:
             services["telex_received"] = Received.for_config(self.config)
         return services["telex_received"]
 
+    @property
+    def held(self):
+        from .telegrams import Held
+        services = self.station.services
+        if "telegrams_held" not in services:
+            services["telegrams_held"] = Held.for_config(self.config)
+        return services["telegrams_held"]
+
     def joined(self) -> bool:
         return bool(normal_number(self.t["number"]) and self.t["key"])
 
@@ -192,7 +200,8 @@ class TelexSettings:
         actions = {"J": self.join, "W": self.who_may_send, "P": lambda: self.edit_list("approved"),
                    "B": lambda: self.edit_list("block"), "E": self.listing, "Q": self.quiet_hours,
                    "A": self.identity, "D": self.edit_directory, "O": self.on_off, "S": self.status,
-                   "R": self.reprint, "X": self.leave_network}
+                   "R": self.reprint, "X": self.leave_network,
+                   "G": lambda: WebTelegrams(self).run()}
         while True:
             tty.newline()
             if self.joined():
@@ -215,13 +224,17 @@ class TelexSettings:
             if self.joined() or copies:
                 tty.line(f"  R  REPRINT RECEIVED TELEXES ({copies})")
             if self.joined():
+                g = self.config["telegram"]
+                waiting = len(self.held.items())
+                tty.line(f"  G  WEB TELEGRAMS: {'ON' if g['web'] else 'OFF'}"
+                         + (f", {waiting} WAITING" if waiting else ""))
                 tty.line("  X  LEAVE THE TELEX NETWORK")
             choice = (self.ask("CHOICE, OR CAR RET TO GO BACK: ") or "")[:1]
             if not choice:
                 return
             action = actions.get(choice)
             if action is None or (choice == "J" and self.joined()) or \
-                    (choice in "ASX" and not self.joined()):
+                    (choice in "ASXG" and not self.joined()):
                 tty.line("NOT UNDERSTOOD.")
                 continue
             action()
@@ -353,7 +366,8 @@ class TelexSettings:
         client = TelexClient.from_config(self.config) if on else None
         if client is not None:
             services["telex"] = client
-            station.mail = Mailroom(self.config, client, self.directory, received=self.received)
+            station.mail = Mailroom(self.config, client, self.directory, received=self.received,
+                                    held=self.held)
             station.add_lookup(station.mail)
         station.set_program("telex", client is not None)
         own = self.config["station"]["answerback"]
@@ -610,3 +624,111 @@ class TelexSettings:
         problem = self.station.mail.problem if self.station.mail is not None else ""
         if problem:
             tty.paragraph(f"LAST PROBLEM: {problem.upper()}")
+
+
+class WebTelegrams:
+    """Telegrams sent to this station from the web page, by its telex number."""
+
+    def __init__(self, telex: TelexSettings):
+        self.telex = telex
+        self.tty = telex.tty
+        self.config = telex.config
+        self.g = self.config["telegram"]
+
+    def ask(self, prompt: str) -> str | None:
+        return self.telex.ask(prompt)
+
+    def run(self) -> None:
+        tty, g = self.tty, self.g
+        actions = {"O": lambda: self.toggle("web"), "F": lambda: self.toggle("filter"),
+                   "H": lambda: self.toggle("hold"), "W": self.words, "A": self.waiting}
+        while True:
+            number = show_number(normal_number(self.telex.t["number"]) or "")
+            waiting = len(self.telex.held.items())
+            tty.newline()
+            tty.line(f"WEB TELEGRAMS TO {number}")
+            tty.line(f"  O  TAKE TELEGRAMS FROM THE WEB PAGE: {'ON' if g['web'] else 'OFF'}")
+            tty.line(f"  F  WORD FILTER: {'ON' if g['filter'] else 'OFF'}")
+            tty.line(f"  W  MORE WORDS FOR THE FILTER: {len(g['filter_words'])}")
+            tty.line(f"  H  HOLD THEM UNTIL THE OPERATOR PRINTS THEM: {'ON' if g['hold'] else 'OFF'}")
+            tty.line(f"  A  WAITING FOR THE OPERATOR: {waiting}")
+            choice = (self.ask("CHOICE, OR CAR RET TO GO BACK: ") or "")[:1]
+            if not choice:
+                return
+            action = actions.get(choice)
+            if action is None:
+                tty.line("NOT UNDERSTOOD.")
+                continue
+            action()
+
+    def toggle(self, key: str) -> None:
+        on = not self.g[key]
+        self.telex.changed({("telegram", key): on})
+        if key == "web" and on:
+            self.tty.paragraph("ANYONE WITH THIS STATION'S TELEX NUMBER CAN NOW SEND IT A TELEGRAM "
+                               "FROM THE WEB PAGE: /TELEGRAM.HTML ON THE HOSTED SITE.")
+        if key == "filter" and not on:
+            self.tty.paragraph("THE WORD FILTER IS OFF: WEB TELEGRAMS AND TELEXES PRINT AS THEY "
+                               "ARE SENT.")
+
+    def words(self) -> None:
+        tty, words = self.tty, list(self.g["filter_words"])
+        tty.newline()
+        tty.paragraph("MORE WORDS: " + (", ".join(words) if words else "NONE") + ".")
+        answer = (self.ask("TYPE WORDS TO ADD, -WORD TO TAKE ONE OFF, OR CAR RET: ") or "").split()
+        if not answer:
+            return
+        for word in answer:
+            if word.startswith("-"):
+                word = word[1:]
+                if word in words:
+                    words.remove(word)
+            elif word.isalpha() and word not in words and len(words) < 100:
+                words.append(word[:20])
+        self.telex.changed({("telegram", "filter_words"): words})
+
+    def waiting(self) -> None:
+        """Held telegrams: read each, then print it or decline it."""
+        tty, held = self.tty, self.telex.held
+        while True:
+            items = held.items()
+            tty.newline()
+            if not items:
+                tty.line("NO WEB TELEGRAMS ARE WAITING.")
+                return
+            for n, item in enumerate(items, 1):
+                when = stamp(datetime.fromtimestamp(item["sent"])) if item.get("sent") else ""
+                tty.line(f"{n:>3}  {when}  TO {item.get('to_name') or 'ANYONE'}"[: tty.width].rstrip())
+            answer = (self.ask("NUMBER TO READ, OR CAR RET: ") or "").strip()
+            if not answer:
+                return
+            if not answer.isdigit() or not 1 <= int(answer) <= len(items):
+                tty.line("NOT UNDERSTOOD.")
+                continue
+            item = items[int(answer) - 1]
+            tty.newline()
+            tty.paragraph(f"TO {item.get('to_name') or 'ANYONE'}: {item['text']} "
+                          f"FROM {item.get('sender') or 'NO NAME'}")
+            decision = (self.ask("PRINT IT AS A TELEGRAM? YES, NO TO DECLINE IT, "
+                                 "OR CAR RET FOR LATER: ") or "").strip()
+            if decision.startswith("Y"):
+                from .telegrams import print_web_telegram
+                try:
+                    print_web_telegram(tty, item, self.config)
+                except PrintStopped:
+                    tty.recover("--- PRINTING STOPPED. IT IS STILL WAITING. ---")
+                    continue
+                self.settle(item, "printed")
+            elif decision.startswith("N"):
+                self.settle(item, "declined")
+                tty.line("DECLINED.")
+
+    def settle(self, item: dict, state: str) -> None:
+        self.telex.held.remove(item["ref"])
+        client = self.telex.client
+        if client is None:
+            return
+        try:
+            client.telegram_report(item["ref"], state)
+        except TelexError as exc:  # the sender's page then goes on saying it is held
+            log.warning("telegram %s: could not tell the exchange: %s", item["ref"], exc)

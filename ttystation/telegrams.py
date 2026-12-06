@@ -1,0 +1,121 @@
+"""Telegrams at this station: those its visitors write, and those sent to it
+from the web page by its telex number.
+
+A web telegram arrives with the station's telexes (see telex.Mailroom) and is
+typed on the telegram blank (telegram_form.py). With [telegram] hold on, it
+waits instead, in a small file only the computer's user can read, until the
+operator prints or declines it (SETTINGS, TELEX, G).
+"""
+
+from __future__ import annotations
+
+import json
+import logging
+import os
+import time
+from datetime import datetime
+from pathlib import Path
+from typing import Callable
+
+from .telegram_form import Numbers, Telegram, render, telegram_body
+from .terminal import Teletype
+
+log = logging.getLogger(__name__)
+
+NUMBERS_FILE = "telegram-number.txt"
+HELD_FILE = "telegram-held.json"
+MAX_HELD = 100
+HELD_DAYS = 30
+
+
+def station_place(config: dict) -> str:
+    telex = config.get("telex") or {}
+    weather = config.get("weather") or {}
+    return telex.get("place") or weather.get("place") or ""
+
+
+def telex_number(config: dict) -> str:
+    telex = config.get("telex") or {}
+    if not (telex.get("enabled") and telex.get("number")):
+        return ""
+    from .telex import show_number
+    return show_number(str(telex["number"]))
+
+
+def next_number(config: dict) -> str:
+    cache = config["station"].get("cache_dir")
+    if not cache:
+        return ""
+    return Numbers(Path(cache) / NUMBERS_FILE).next(config["station"]["name"])
+
+
+def type_telegram(tty: Teletype, config: dict, telegram: Telegram, origin: str = "",
+                  style: str | None = None) -> None:
+    """Type a telegram on this station's blank."""
+    style = style or (config.get("telegram") or {}).get("style", "classic")
+    lines = render(telegram, style, tty.width, config["station"]["name"],
+                   place=station_place(config), telex_number=telex_number(config),
+                   charset=tty.charset, origin=origin)
+    tty.start_line()
+    tty.newline()
+    for line in lines:
+        tty.line(line.rstrip())
+
+
+def web_telegram(item: dict, config: dict) -> Telegram:
+    """A telegram from the web page, ready to type."""
+    sent = datetime.fromtimestamp(item["sent"]) if item.get("sent") else datetime.now()
+    return Telegram(to=item.get("to_name", ""), body=telegram_body(item["text"]),
+                    sender=item.get("sender", ""), number=next_number(config), filed=sent)
+
+
+def print_web_telegram(tty: Teletype, item: dict, config: dict) -> None:
+    tty.ring("received")
+    type_telegram(tty, config, web_telegram(item, config), origin="WEB")
+    tty.ring("done")
+
+
+class Held:
+    """Web telegrams waiting for the operator, oldest first."""
+
+    def __init__(self, path: Path, clock: Callable[[], float] = time.time):
+        self.path = path
+        self.clock = clock
+
+    @classmethod
+    def for_config(cls, config: dict) -> Held:
+        return cls(Path(config["station"]["cache_dir"]) / HELD_FILE)
+
+    def items(self) -> list[dict]:
+        try:
+            data = json.loads(self.path.read_text())
+        except (OSError, ValueError):
+            return []
+        from .telex import checked_item
+        out = []
+        for raw in data if isinstance(data, list) else []:
+            item = checked_item(raw)
+            held = raw.get("held") if isinstance(raw, dict) else None
+            if item and item["type"] == "telegram" and isinstance(held, (int, float)) and \
+                    self.clock() - held < HELD_DAYS * 86400:
+                out.append({**item, "held": held})
+        return out
+
+    def _save(self, items: list[dict]) -> None:
+        try:
+            if not items:
+                self.path.unlink(missing_ok=True)
+                return
+            self.path.parent.mkdir(parents=True, exist_ok=True)
+            tmp = self.path.with_suffix(".tmp")
+            tmp.write_text(json.dumps(items[-MAX_HELD:]))
+            os.chmod(tmp, 0o600)
+            os.replace(tmp, self.path)
+        except OSError as exc:
+            log.warning("could not save held telegrams: %s", exc)
+
+    def add(self, item: dict) -> None:
+        self._save(self.items() + [{**item, "held": self.clock()}])
+
+    def remove(self, ref: str) -> None:
+        self._save([i for i in self.items() if i.get("ref") != ref])

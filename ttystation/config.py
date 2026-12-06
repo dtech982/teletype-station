@@ -126,6 +126,13 @@ DEFAULTS: dict = {
     },
     "telegram": {
         "idle_timeout": 300,    # seconds without an answer before the telegram is cancelled
+        "style": "classic",     # "classic": a period telegram blank, typed; "plain": quicker
+        "service": "",          # class shown before the name: "", "DL", "NL" or "LT"
+        "max_words": 50,        # longest message; 0 for no limit
+        "web": False,           # take telegrams sent from the web page to this station's telex number
+        "filter": True,         # keep profanity off the paper (web telegrams and telexes)
+        "filter_words": [],     # more words for the filter to stop
+        "hold": False,          # web telegrams wait for the operator before they print
     },
     "hangman": {
         "max_misses": 6,

@@ -299,6 +299,39 @@ def _telex(args: argparse.Namespace) -> int:
                 print(item["text"])
                 print("\nNNNN\n")
             return 0
+        if args.action in ("held", "decline"):
+            from datetime import datetime
+            from .telegrams import Held
+            from .text import stamp
+            held = Held.for_config(config)
+            items = held.items()
+            if args.action == "held":
+                if not items:
+                    print("No web telegrams are waiting.")
+                    return 0
+                print(f"Web telegrams waiting for the operator: {len(items)}, oldest first.\n")
+                for n, item in enumerate(items, 1):
+                    when = stamp(datetime.fromtimestamp(item["sent"])) if item.get("sent") else ""
+                    print(f"{n}. {when}  receipt {item['ref']}")
+                    print(f"   TO {item.get('to_name') or 'ANYONE'}: {item['text']} "
+                          f"FROM {item.get('sender') or 'NO NAME'}\n")
+                print("Print one at the Teletype (SETTINGS, TELEX, G), or: ttystation telex decline N")
+                return 0
+            if len(rest) != 1 or not rest[0].isdigit() or not 1 <= int(rest[0]) <= len(items):
+                print(f"Which one? ttystation telex decline N, N from 1 to {len(items)}." if items
+                      else "No web telegrams are waiting.")
+                return 1
+            item = items[int(rest[0]) - 1]
+            held.remove(item["ref"])
+            client = TelexClient.from_config(config)
+            try:
+                if client is not None:
+                    client.telegram_report(item["ref"], "declined")
+            except TelexError as exc:
+                print(f"(The exchange could not be told: {exc}. The sender's page will go on "
+                      "saying it is held.)")
+            print(f"Declined the telegram to {item.get('to_name') or 'ANYONE'} (receipt {item['ref']}).")
+            return 0
         if args.action == "leave":
             client = TelexClient.from_config({**config, "telex": {**t, "enabled": True}})
             if client is None or found is None:
@@ -441,10 +474,11 @@ def _parser() -> argparse.ArgumentParser:
     sub.add_parser("ports", help="list serial ports on this computer")
 
     telex = sub.add_parser("telex", help="the telex network between stations: join, status, "
-                                          "enquiry, directory, note, inbox, leave")
+                                          "enquiry, directory, note, inbox, held, decline, leave")
     telex.add_argument("action", choices=["join", "status", "enquiry", "directory", "note", "inbox",
-                                           "leave", "remove"])
+                                           "held", "decline", "leave", "remove"])
     telex.add_argument("words", nargs="*", help="enquiry: name or place; note: number and note; "
+                                                "decline: the number 'held' lists; "
                                                 "remove (the exchange's owner only, with "
                                                 "EXCHANGE_OWNER_TOKEN): another station's number")
     telex.add_argument("--area", help="for join: the area code, e.g. 910")
@@ -546,12 +580,15 @@ def main(argv: list[str] | None = None) -> int:
             from .telex import Directory, Mailroom, Received, TelexClient
             telex = TelexClient.from_config(config)
             mail = None
+            from .telegrams import Held
             services["telex_received"] = Received.for_config(config)
+            services["telegrams_held"] = Held.for_config(config)
             if telex is not None:
                 services["telex"] = telex
                 services["telex_directory"] = Directory.for_config(config)
                 mail = Mailroom(config, telex, services["telex_directory"],
-                                received=services["telex_received"])
+                                received=services["telex_received"],
+                                held=services["telegrams_held"])
             # For DOCTOR typed at the menu: what the running station has set up.
             config["runtime"]["photo_url"] = services.get("url")
             programs = load_programs(config, services)

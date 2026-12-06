@@ -1,7 +1,9 @@
 import copy
+import tempfile
 import unittest
 import unittest.mock
 from functools import partial
+from pathlib import Path
 
 from ttystation.baudot import CR, FIGS, LF, LTRS, BaudotCodec, code_for, printable_figures, pulses
 from ttystation.programs.banner import BannerProgram, clean_name, render_banner
@@ -499,6 +501,80 @@ class TelegramTests(unittest.TestCase):
     def test_complete_telegram_prints(self):
         out = self.run_telegram(["MOM", "HOME SOON.", "ADA"], timeout=5)
         self.assertIn("HOME SOON STOP", out)
+
+    def run_with(self, typed, settings=None, config=None, width=72):
+        from ttystation.programs.telegram import TelegramProgram
+        link = KeyboardLink(typed)
+        tty = Teletype(link, partial(BaudotCodec), width=width)
+        TelegramProgram({"idle_timeout": 5, **(settings or {})},
+                        config or {"station": {"name": "T"}}).run(tty)
+        return BaudotCodec().decode(bytes(link.sent)).replace("\r", "")
+
+    def test_empty_message_cancels_before_from(self):
+        out = self.run_with(["MOM", ""])
+        self.assertIn("NO MESSAGE. TELEGRAM CANCELLED.", out)
+        self.assertNotIn("FROM:", out)
+
+    def test_too_long_message_is_asked_again(self):
+        out = self.run_with(["MOM", "ONE TWO THREE FOUR", "HOME SOON", "ADA"], {"max_words": 3})
+        self.assertIn("THAT IS 4 WORDS. UP TO 3", out)
+        self.assertIn("HOME SOON ADA", out)
+        self.assertNotIn("ONE TWO THREE FOUR", out.split("TYPE IT AGAIN")[-1])
+
+    def test_classic_blank_reaches_both_edges(self):
+        with tempfile.TemporaryDirectory() as d:
+            config = {"station": {"name": "CAFE + BAR STATION", "cache_dir": d},
+                      "weather": {"place": "SAN JOSE, CALIF."}}
+            out = self.run_with(["MOM", "HOME SOON.", "ADA"], {"service": "NL"}, config, width=64)
+        lines = out.splitlines()
+        box = [l for l in lines if l[:1] in ".:'" and len(l) > 40]
+        self.assertEqual(len(box), 9)
+        self.assertTrue(all(len(l) == 64 for l in box), box)
+        self.assertIn("T E L E G R A M", out)
+        self.assertIn("SAN JOSE, CALIF.", out)
+        self.assertIn("CBS001 CK 4 PD CAFE PLUS BAR", out)   # office letters, word count with signature
+        self.assertIn("NL MOM", out)
+        self.assertIn("HOME SOON STOP ADA", out)
+        self.assertIn("(4).", out)
+        self.assertIn("AT POINT OF\nORIGIN.", out)   # the note wraps on narrower paper
+
+    def test_narrow_paper_gets_the_plain_telegram(self):
+        out = self.run_with(["MOM", "HOME SOON.", "ADA"], width=40)
+        self.assertNotIn("T E L E G R A M", out)
+        self.assertIn("T TELEGRAM", out)
+        self.assertIn("FROM  ADA", out)
+
+    def test_plain_style(self):
+        out = self.run_with(["MOM", "HOME SOON.", ""], {"style": "plain"})
+        self.assertIn("TO  MOM", out)
+        self.assertIn("FROM  A FRIEND", out)
+        self.assertNotIn("CLASS OF SERVICE", out)
+
+
+class TelegramFormTests(unittest.TestCase):
+    def test_numbers_count_on_and_wrap(self):
+        from ttystation.telegram_form import Numbers
+        with tempfile.TemporaryDirectory() as d:
+            numbers = Numbers(Path(d) / "n.txt")
+            self.assertEqual(numbers.next("TELETYPE STATION"), "TS001")
+            self.assertEqual(Numbers(Path(d) / "n.txt").next("TELETYPE STATION"), "TS002")
+            (Path(d) / "n.txt").write_text("999")
+            self.assertEqual(numbers.next("X"), "X001")
+
+    def test_date_line(self):
+        from datetime import datetime, timezone, timedelta
+        from ttystation.telegram_form import date_line
+        dt = datetime(1964, 7, 28, 6, 14, tzinfo=timezone(timedelta(hours=-4), "EDT"))
+        self.assertEqual(date_line(dt, "SY016"), "614A EDT JUL 28 64 SY016")
+        dt = datetime(2026, 12, 6, 12, 5, tzinfo=timezone(timedelta(hours=-8), "PST"))
+        self.assertEqual(date_line(dt, ""), "1205P PST DEC 06 26")
+
+    def test_heading_width_follows_the_paper(self):
+        from ttystation.telegram_form import heading, MIN_CLASSIC_WIDTH
+        for width in (MIN_CLASSIC_WIDTH, 72, 100):
+            lines = heading(width, "A VERY LONG STATION NAME THAT DOES NOT FIT AT ALL", "")
+            self.assertTrue(all(len(l) == width for l in lines))
+        self.assertEqual(heading(MIN_CLASSIC_WIDTH - 1, "T", ""), [])
 
 
 class EchoLink(FakeLink):

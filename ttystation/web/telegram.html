@@ -1,0 +1,75 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Send a Telegram · Teletype Station</title>
+  <link rel="icon" href="data:,">
+  <link rel="stylesheet" href="artyping.css">
+  <link rel="stylesheet" href="telegram.css">
+  <script type="module" src="telegram.js"></script>
+</head>
+<body>
+<div class="art-page">
+
+  <div class="art-masthead">
+    <div class="art-rule"></div>
+    <div class="art-masthead__inner">
+      <div>
+        <p class="art-eyebrow">Teletype Station</p>
+        <h1 class="art-title">Send a Telegram</h1>
+        <p class="art-subtitle">Typed out by a real Teletype, at the station you send it to</p>
+      </div>
+    </div>
+    <div class="art-rule"></div>
+  </div>
+
+  <div class="tg-layout">
+    <form class="tg-form" id="form" novalidate>
+      <label class="tg-field">
+        <span class="tg-label">Telex number of the station</span>
+        <input class="tg-input" id="number" inputmode="numeric" autocomplete="off"
+               placeholder="910 4271" maxlength="9" required>
+        <span class="tg-note" id="station" aria-live="polite"></span>
+      </label>
+      <label class="tg-field">
+        <span class="tg-label">To</span>
+        <input class="tg-input" id="to" maxlength="40" autocomplete="off" placeholder="Who it is for">
+      </label>
+      <label class="tg-field">
+        <span class="tg-label">Message <span class="tg-count" id="count"></span></span>
+        <textarea class="tg-input tg-message" id="text" rows="4" maxlength="400"
+                  placeholder="Each period is typed as STOP."></textarea>
+      </label>
+      <label class="tg-field">
+        <span class="tg-label">From</span>
+        <input class="tg-input" id="sender" maxlength="40" autocomplete="off" placeholder="Your name">
+      </label>
+      <p class="tg-note">
+        A Teletype types capital letters, figures and . , - ? : ' ( ) / only; anything else is left out.
+        The telegram prints when the machine is free, never in the middle of something else.
+      </p>
+      <p class="tg-problem" id="problem" role="alert" hidden></p>
+      <button class="art-btn art-btn--primary tg-send" id="send" type="submit" disabled>Send the telegram</button>
+    </form>
+
+    <div class="tg-paper-col">
+      <div class="tg-receipt" id="receipt" hidden>
+        <p class="tg-label">Your receipt</p>
+        <p class="tg-ref" id="ref"></p>
+        <p class="tg-state" id="state" aria-live="polite"></p>
+        <p class="tg-note">Keep this page, or come back with the link below, to see when it prints.</p>
+        <p class="tg-note"><a id="ref-link" href="#"></a></p>
+        <button class="art-btn art-btn--ghost" id="another" type="button">Send another</button>
+      </div>
+      <div class="tg-paper">
+        <pre class="tg-typed" id="preview" aria-label="How the telegram will be typed"></pre>
+      </div>
+      <p class="tg-note">How the Teletype will type it. The time, date and telegram number are
+        filled in by the station when it prints.</p>
+    </div>
+  </div>
+
+</div>
+</body>
+</html>

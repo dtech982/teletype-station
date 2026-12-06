@@ -124,8 +124,15 @@ class TelexClient:
     def inbox(self, after: int, absent: bool = False) -> dict:
         return self.call({"action": "inbox", "after": after, "absent": absent})
 
-    def delivered(self, number: int, receipt: bool = True) -> None:
-        self.call({"action": "delivered", "number": number, "receipt": receipt})
+    def delivered(self, number: int, receipt: bool = True, state: str | None = None) -> None:
+        payload = {"action": "delivered", "number": number, "receipt": receipt}
+        if state:
+            payload["state"] = state  # a web telegram: printed, held or declined
+        self.call(payload)
+
+    def telegram_report(self, ref: str, state: str) -> None:
+        """A held web telegram was printed or declined here."""
+        self.call({"action": "telegram_report", "ref": ref, "state": state})
 
     def leave(self) -> dict:
         """Take this station off the network for good; its number is retired."""
@@ -139,10 +146,13 @@ class TelexClient:
 def profile_settings(config: dict) -> dict:
     """What the exchange needs to know of this station's [telex] settings."""
     t = config["telex"]
+    g = config.get("telegram") or {}
     return {"name": t["name"] or config["station"]["name"],
             "place": t["place"] or config["weather"]["place"],
             "answerback": t["answerback"], "listed": t["listed"], "accept": t["accept"],
-            "approved": t["approved"], "block": t["block"]}
+            "approved": t["approved"], "block": t["block"],
+            "telegrams": bool(g.get("web", False)), "filter": bool(g.get("filter", True)),
+            "filter_words": list(g.get("filter_words") or [])}
 
 
 class Directory:
@@ -215,6 +225,11 @@ class Directory:
             return sorted(self.entries.items(), key=lambda kv: -kv[1].get("last", 0))
 
 
+def item_time(when: object) -> float | None:
+    return when if isinstance(when, (int, float)) and not isinstance(when, bool) and \
+        0 < when < 1e10 else None
+
+
 def checked_item(item: object) -> dict | None:
     """An item from the exchange, as this station will print it: every field
     checked and cleaned, so whatever answers at the exchange's address can
@@ -237,6 +252,14 @@ def checked_item(item: object) -> dict | None:
                 "from_answerback": clean_text(item.get("from_answerback"), MAX_ANSWERBACK),
                 "to_answerback": clean_text(item.get("to_answerback"), MAX_ANSWERBACK),
                 "sent": when}
+    if item.get("type") == "telegram":  # from the web page
+        to, ref = normal_number(item.get("to")), item.get("ref")
+        text = clean_text(item.get("text"), 1000)
+        if not (to and text and isinstance(ref, str) and ref.isalnum() and len(ref) == 8):
+            return None
+        return {"type": "telegram", "number": number, "to": to, "ref": ref.upper(), "text": text,
+                "to_name": clean_text(item.get("to_name"), 40),
+                "sender": clean_text(item.get("sender"), 40), "sent": item_time(item.get("sent"))}
     if item.get("type") == "receipt":
         to, about = normal_number(item.get("to")), item.get("about")
         if not to or not isinstance(about, int) or isinstance(about, bool) or not 0 < about < 10**9:
@@ -363,8 +386,9 @@ class Mailroom:
 
     def __init__(self, config: dict, client: TelexClient, directory: Directory | None = None,
                  state_file: Path | None = None, now: Callable[[], datetime] = datetime.now,
-                 received: Received | None = None):
+                 received: Received | None = None, held=None):
         self.config = config
+        self.held = held  # web telegrams waiting for the operator (telegrams.Held)
         self.client = client
         self.directory = directory
         self.received = received  # copies kept for reprinting
@@ -386,8 +410,10 @@ class Mailroom:
         """Take up changed [telex] settings, and send them to the exchange
         at the next check."""
         from .idle import parse_quiet_hours  # (idle imports the programs, which import this)
+        from .wordfilter import from_settings
         t = self.config["telex"]
         self.quiet = parse_quiet_hours(t["quiet_hours"])
+        self.filter = from_settings(self.config.get("telegram"))
         self.block = {n for n in (normal_number(b) for b in t["block"]) if n}
         self._profile_sent = False
 
@@ -494,6 +520,18 @@ class Mailroom:
             if item.get("type") == "message" and item["from"] in self.block:
                 self._acknowledge(item, receipt=False)
                 continue
+            if item.get("type") == "telegram":
+                printed = self.web_telegram(tty, item) or printed
+                continue
+            if item.get("type") == "message" and self.filter and self.filter.check(item["text"]):
+                log.info("telex %s from %s not printed: the word filter stopped it",
+                         item["number"], item["from"])
+                self._acknowledge(item, receipt=False)
+                tty.start_line()
+                tty.paragraph(f"FOR THE OPERATOR: A TELEX FROM {show_number(item['from'])} WAS NOT "
+                              "PRINTED. THE WORD FILTER STOPPED IT.")
+                printed = True
+                continue
             tty.start_line()
             tty.newline()
             try:
@@ -517,6 +555,36 @@ class Mailroom:
             tty.quiet_codes = 0
         return printed
 
+    def web_telegram(self, tty: Teletype, item: dict) -> bool:
+        """A telegram from the web page: declined if the word filter stops it,
+        held for the operator with [telegram] hold on, else typed. True if
+        anything printed."""
+        from .telegrams import print_web_telegram
+        settings = self.config.get("telegram") or {}
+        if not settings.get("web", False):
+            self._acknowledge(item, receipt=False, state="declined")
+            return False
+        if self.filter and self.filter.check(item["text"], item.get("to_name", ""),
+                                             item.get("sender", "")):
+            log.info("web telegram %s not printed: the word filter stopped it", item["ref"])
+            self._acknowledge(item, receipt=False, state="declined")
+            return False
+        if settings.get("hold", False) and self.held is not None:
+            self.held.add(item)
+            self._acknowledge(item, receipt=False, state="held")
+            tty.start_line()
+            tty.paragraph("FOR THE OPERATOR: A TELEGRAM FROM THE WEB IS WAITING. SETTINGS, TELEX, "
+                          "G PRINTS OR DECLINES IT.")
+            return True
+        try:
+            print_web_telegram(tty, item, self.config)
+        except PrintStopped:
+            with self._lock:
+                self._queue.appendleft(item)
+            raise
+        self._acknowledge(item, receipt=False, state="printed")
+        return True
+
     def print_telex(self, tty: Teletype, item: dict) -> None:
         tty.ring("received")
         print_telex(tty, item, self.client.answerback)
@@ -527,9 +595,13 @@ class Mailroom:
         tty.paragraph(f"DELIVERED: YOUR TELEX {item['about']:04d} TO {far} "
                       f"PRINTED THERE {stamp(printed)}.")
 
-    def _acknowledge(self, item: dict, receipt: bool) -> None:
+    def _acknowledge(self, item: dict, receipt: bool, state: str | None = None) -> None:
         try:
-            self.client.delivered(item["number"], receipt=receipt and item.get("type") == "message")
+            receipt = receipt and item.get("type") == "message"
+            if state:
+                self.client.delivered(item["number"], receipt=receipt, state=state)
+            else:
+                self.client.delivered(item["number"], receipt=receipt)
         except TelexError as exc:
             log.warning("telex: could not confirm message %s: %s", item["number"], exc)
         with self._lock:

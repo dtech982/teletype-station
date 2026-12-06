@@ -1,0 +1,110 @@
+/* Send a Telegram: on top of artyping.css (its palette, page and buttons). */
+
+.tg-layout {
+  max-width: 1400px;
+  margin: 1.5rem auto 0;
+  display: grid;
+  grid-template-columns: minmax(16rem, 24rem) 1fr;
+  gap: 2rem;
+  align-items: start;
+}
+
+@media (max-width: 860px) {
+  .tg-layout { grid-template-columns: 1fr; }
+}
+
+.tg-form { display: flex; flex-direction: column; gap: 1rem; }
+
+.tg-field { display: flex; flex-direction: column; gap: 0.35rem; }
+
+.tg-label {
+  font-family: var(--font-label);
+  font-size: 0.62rem;
+  letter-spacing: 0.2em;
+  text-transform: uppercase;
+  color: var(--navy);
+}
+
+.tg-count { color: var(--muted); letter-spacing: 0.1em; }
+.tg-count--over { color: #cc2200; }
+
+.tg-input {
+  font-family: 'Courier New', Courier, monospace;
+  font-size: 1rem;
+  text-transform: uppercase;
+  color: var(--charcoal);
+  background: #fff;
+  border: 1px solid var(--gold);
+  padding: 0.5rem 0.6rem;
+  border-radius: 0;
+}
+
+.tg-input:focus { outline: 2px solid var(--gold-dark); outline-offset: 1px; }
+.tg-message { resize: vertical; min-height: 6rem; }
+
+.tg-note {
+  font-family: var(--font-body);
+  font-size: 0.8rem;
+  font-style: italic;
+  color: var(--muted);
+  margin: 0;
+}
+
+.tg-note--ok { color: var(--navy); font-style: normal; }
+.tg-note--bad { color: #cc2200; }
+
+.tg-problem {
+  font-family: var(--font-body);
+  font-size: 0.85rem;
+  color: #cc2200;
+  border-left: 3px solid #cc2200;
+  padding-left: 0.6rem;
+  margin: 0;
+}
+
+.tg-send { align-self: flex-start; }
+.tg-send:disabled { opacity: 0.45; cursor: not-allowed; }
+
+/* The paper: 72 columns of Courier, sized to the width it has. */
+.tg-paper-col { display: flex; flex-direction: column; gap: 1rem; min-width: 0; }
+
+.tg-paper {
+  container-type: inline-size;
+  background: #fff;
+  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.15), 0 8px 24px rgba(26, 39, 68, 0.08);
+  padding: 2rem 1.5rem;
+  min-height: 20rem;
+}
+
+.tg-typed {
+  font-family: 'Courier New', Courier, monospace;
+  font-size: calc(100cqw / 43.6);
+  line-height: 1.25;
+  color: #000;
+  margin: 0;
+  white-space: pre;
+  overflow: hidden;
+}
+
+.tg-receipt {
+  background: var(--cream-dark);
+  border: 1px solid var(--gold);
+  padding: 1rem 1.25rem;
+  display: flex;
+  flex-direction: column;
+  gap: 0.5rem;
+}
+
+.tg-receipt .tg-label, .tg-receipt p { margin: 0; }
+
+.tg-ref {
+  font-family: 'Courier New', Courier, monospace;
+  font-size: 1.6rem;
+  letter-spacing: 0.15em;
+  color: var(--navy);
+}
+
+.tg-state { font-family: var(--font-body); font-size: 1rem; color: var(--charcoal); }
+
+.tg-receipt a { color: var(--navy); word-break: break-all; }
+.tg-receipt .art-btn { align-self: flex-start; }

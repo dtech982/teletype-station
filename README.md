@@ -448,6 +448,86 @@ python -m ttystation.relay_server --port 3000 --owner-token OWNERTEST
 # config.toml: [relay] url = "http://localhost:3000"   (it signs up by itself)
 ```
 
+## Telegrams
+
+SEND A TELEGRAM asks for TO, MESSAGE and FROM, turns each period into STOP,
+and types the telegram. There is no printed telegram paper at the station,
+so the machine types the blank too: a box across the full width of the paper
+holds what a real blank had printed on it, and the message is typed plain
+below it, as the receiving machine typed it on a real blank:
+
+```
+.----------------------------------------------------------------------.
+: .----------------.                                .----------------. :
+: :CLASS OF SERVICE:        T E L E G R A M         :    SYMBOLS     : :
+: :THIS IS A FAST  :                                :DL  DAY LETTER  : :
+: :MESSAGE UNLESS  :        TELETYPE STATION        :NL  NIGHT LETTER: :
+: :ITS CLASS IS    :                                :LT  LETTER      : :
+: :SHOWN ABOVE.    :        SAN JOSE, CALIF.        :    TELEGRAM    : :
+: '----------------'                                '----------------' :
+'----------------------------------------------------------------------'
+THE FILING TIME SHOWN IN THE DATE LINE IS LOCAL TIME AT POINT OF ORIGIN.
+
+1205P PST DEC 06 26 TS001
+TS001 CK 8 PD TELETYPE STATION 910 3561
+NL MARGARET SMITH
+HAPPY BIRTHDAY STOP SEE YOU SATURDAY STOP DIMA
+
+(8).
+```
+
+- The date line has the time filed, the date and the station's own message
+  number (its initials and a count that goes on after a restart). The next
+  line has the word count (CK), PD for paid, the station and, once it is on
+  the telex network, its telex number. The count is repeated at the end.
+- The heading uses only characters every Teletype prints, and follows the
+  paper width (`[printer] width`). Each boxed line is a full line of the
+  platen, so the heading takes about 2 minutes at 60 WPM; that is why only the
+  heading is boxed. On paper narrower than 56 columns, or with
+  `style = "plain"`, the station types the quicker plain telegram instead.
+- `service` puts a class before the name: DL day letter, NL night letter, LT
+  letter telegram, or nothing for full rate.
+- A message longer than `max_words` (50) is refused and asked for again; an
+  empty one cancels the telegram.
+
+The settings are in `[telegram]`, and at the Teletype under SETTINGS, then
+ALL SETTINGS, then TELEGRAM.
+
+### Telegrams from the web
+
+Anyone can send a telegram to a station from a phone or computer, by its
+telex number, at **teletype-station.vercel.app/telegram**. A link like
+`/telegram?to=9104271` fills the number in, for a sign or QR code beside the
+machine. The page shows the station's name, counts the words (up to 50) and
+shows the telegram exactly as the Teletype will type it. The station types
+it on its blank when the machine is free, never in the middle of something
+else, and the sender's receipt (e.g. `K7Q4-MX2P`) shows when it printed.
+
+A station takes web telegrams only once it is on the telex network and the
+operator switches them on (SETTINGS, TELEX, G, or `web = true` in
+`[telegram]`). Every station decides for itself:
+
+- **Word filter** (`filter`, on by default) keeps profanity off the paper:
+  of web telegrams and of telexes. It sees through the usual disguises:
+  figures and signs for letters (`0` for O, `1` or `!` for I, `@` for A, `$`
+  for S, ...), stretched letters (`FUUUCK`), letters spaced or dotted apart
+  (`F U C K`, `F.U.C.K`), starred letters (`F*CK`) and PH for F. It matches
+  whole words, so CLASS, ASSIST and SCUNTHORPE print as they should. The
+  exchange checks too, so the sender is asked at once to reword. Add words of
+  your own with `filter_words` (or W on the same screen). No filter catches
+  everything a determined person can invent; that is what HOLD is for.
+- **Hold** (`hold`) keeps web telegrams until the operator has read them: a
+  short note prints ("A TELEGRAM FROM THE WEB IS WAITING"), and SETTINGS,
+  TELEX, G, then A lists them, to print or decline. On the computer,
+  `ttystation telex held` shows them and `ttystation telex decline N`
+  declines one. The sender's receipt says whether it was printed or declined.
+- **Limits**: 5 telegrams an hour from one address, 30 an hour to one
+  station. Quiet hours hold them like telexes.
+
+Held telegrams are kept in `telegram-held.json` in the cache folder, readable
+only by the computer's user, for up to 30 days. The exchange keeps a sent
+telegram only until the station has it, and the receipt for 30 days.
+
 ## Telex: station to station
 
 Teletype stations can send each other telexes, as machines did on the Telex
@@ -579,6 +659,8 @@ ttystation telex enquiry SEATTLE         # directory enquiry
 ttystation telex directory               # this station's own directory
 ttystation telex note 910 4271 AUNT RUTH # a note in it
 ttystation telex inbox                   # copies of the telexes received here
+ttystation telex held                    # web telegrams waiting for the operator
+ttystation telex decline 1               # decline one of them
 ttystation telex leave                   # take this station off the network
 ```
 
@@ -869,7 +951,10 @@ scripts/          One-line installers (also served at teletype-station.vercel.ap
   relay_server.py The hosted relay (Vercel Functions in api/ use it)
   relay_client.py Station side of the relay, Wi-Fi fallback
   ratelimit.py    Per-visitor limits, shared by both servers
-  web/            The photo page: HTML, CSS, JS
+  web/            The photo page and the telegram page: HTML, CSS, JS
+  telegram_form.py The typed telegram blank (heading box, date line, word count)
+  telegrams.py    Web telegrams at the station: typing them, holding them
+  wordfilter.py   The profanity filter
   programs/       About, news, weather, telegram, photo, games, name banner, name in Baudot
 tests/            python -m unittest
 ```
