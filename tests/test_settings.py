@@ -203,3 +203,52 @@ class SettingsTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+def screen(raw: str) -> list[str]:
+    """What a terminal shows for raw output: CR goes back to the line's start."""
+    lines, line, col = [], [], 0
+    for ch in raw:
+        if ch == "\r":
+            col = 0
+        elif ch == "\n":
+            lines.append("".join(line).rstrip())
+            line, col = [], 0
+        elif ch != "\a":
+            line[col:col + 1] = [ch] if col < len(line) else [" "] * (col - len(line)) + [ch]
+            col += 1
+    return lines + ["".join(line).rstrip()]
+
+
+class SimulatorBlotTests(unittest.TestCase):
+    def make(self, typed, secret):
+        import io
+        from ttystation.terminal import ConsoleLink
+        self.stream = io.StringIO()
+        self.plain, self.hidden = list(typed), list(secret)
+        def typed_line(lines):  # the terminal moves to a new line when RETURN is pressed
+            self.stream.write("\n")
+            return lines.pop(0)
+        link = ConsoleLink(partial(BaudotCodec), speed=0, stream=self.stream,
+                           input_fn=lambda: typed_line(self.plain),
+                           secret_fn=lambda: typed_line(self.hidden))
+        return Teletype(link, partial(BaudotCodec)), link
+
+    def test_the_patch_shows_as_a_black_bar_and_the_code_is_hidden(self):
+        tty, link = self.make([], ["TTY1"])
+        self.assertEqual(tty.read_secret("OPERATOR CODE: ", timeout=5), "TTY1")
+        tty.line("SETTINGS")
+        shown = screen(self.stream.getvalue())
+        self.assertEqual(shown[0], "OPERATOR CODE: " + "█" * 12)
+        self.assertEqual(shown[1], "SETTINGS")  # a fresh line after RETURN, not more overstrike
+        self.assertNotIn("TTY1", self.stream.getvalue())
+        self.assertFalse(link.hide_input)
+
+    def test_ordinary_questions_are_not_hidden(self):
+        tty, _ = self.make(["X"], [])
+        self.assertEqual(tty.read_line("SELECTION: ", timeout=5), "X")
+
+    def test_paper_rules(self):
+        tty, _ = self.make([], [])
+        tty.write("AB C\r   D")
+        self.assertEqual(screen(self.stream.getvalue()), ["AB █"])  # spaces keep the ink

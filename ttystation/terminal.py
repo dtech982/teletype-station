@@ -104,25 +104,94 @@ class ConsoleLink:
     """Simulates the machine in a terminal window.
 
     Output is decoded from the same codes the real machine would get, so what
-    you see is what it would print, at roughly the same speed.
+    you see is what it would print, at roughly the same speed. The screen
+    behaves like paper: after a CAR RET without LINE FEED, a space leaves what
+    is printed as it is, and a different character struck on top of another
+    shows as a solid block, as the inked overstrike would look.
     """
 
     echoes_input = True
+    OVERSTRUCK = "\u2588"  # a full block: two or more characters struck in one place
 
     def __init__(self, codec_factory: Callable[[], Codec], speed: float = 1.0,
-                 stream=None, input_fn: Callable[[], str] = input):
+                 stream=None, input_fn: Callable[[], str] = input,
+                 secret_fn: Callable[[], str] | None = None):
         self._display = codec_factory()
         self._keyboard = codec_factory()
         self._delay = CHAR_TIME / speed if speed > 0 else 0.0
         self._stream = stream or sys.stdout
         self._input = input_fn
+        self._secret = secret_fn  # reads a line without showing it (tests)
+        self._hidden = False
+        self._saved_tty = None    # the terminal's settings while its echo is off
+        self._paper: list[str] = []  # what is printed on the current line
+        self._column = 0
+
+    @property
+    def hide_input(self) -> bool:
+        """True while a password is typed: the terminal does not show the keys.
+        Echo is switched off before anything is typed, since a terminal shows
+        keys as they arrive, not when they are read."""
+        return self._hidden
+
+    @hide_input.setter
+    def hide_input(self, on: bool) -> None:
+        self._hidden = on
+        if self._input is not input or sys.platform == "win32":
+            return  # Windows: getpass reads the line unseen (see _read_typed)
+        try:
+            import termios
+            if not sys.stdin.isatty():
+                return
+            fd = sys.stdin.fileno()
+            if on and self._saved_tty is None:
+                self._saved_tty = termios.tcgetattr(fd)
+                quiet = termios.tcgetattr(fd)
+                quiet[3] &= ~termios.ECHO
+                termios.tcsetattr(fd, termios.TCSADRAIN, quiet)
+            elif not on and self._saved_tty is not None:
+                termios.tcsetattr(fd, termios.TCSADRAIN, self._saved_tty)
+                self._saved_tty = None
+        except (ImportError, OSError, ValueError):
+            pass
+
+    def _show(self, text: str) -> None:
+        try:
+            self._stream.write(text)
+        except UnicodeEncodeError:  # a console that cannot show the block
+            self._stream.write(text.replace(self.OVERSTRUCK, "#"))
+        self._stream.flush()
+
+    def _strike(self, ch: str) -> str:
+        """What the paper shows after ch is printed at the current column."""
+        if ch == "\r":
+            self._column = 0
+            return ch
+        if ch == "\n":
+            self._paper, self._column = [], 0
+            return ch
+        if ch == "\a":
+            return ch
+        while len(self._paper) <= self._column:
+            self._paper.append(" ")
+        there = self._paper[self._column]
+        if ch != " " and there not in (" ", ch):
+            ch = self.OVERSTRUCK
+        elif ch == " ":
+            ch = there  # a space does not erase ink
+        self._paper[self._column] = ch
+        self._column += 1
+        return ch
+
+    def _new_line(self) -> None:
+        """The person pressed RETURN: the screen is on a fresh line."""
+        self._paper, self._column = [], 0
 
     def write(self, data: bytes) -> None:
         for byte in data:
             text = self._display.decode(bytes([byte]))
             if text:
-                self._stream.write(text)
-                self._stream.flush()
+                self._show("".join(self._strike(ch) for ch in text))
             if self._delay:
                 time.sleep(self._delay)
 
@@ -137,8 +206,23 @@ class ConsoleLink:
                     return b""
             except (OSError, ValueError):
                 pass
-        line = sanitize(self._input(), self._keyboard.charset)
+        line = sanitize(self._read_typed(), self._keyboard.charset)
+        self._new_line()
         return self._keyboard.encode(line) + self._keyboard.encode("\r")
+
+    def _read_typed(self) -> str:
+        if not self.hide_input:
+            return self._input()
+        if self._secret is not None:
+            return self._secret()
+        if self._saved_tty is not None:  # echo is off: RETURN does not move the cursor
+            line = self._input()
+            self._show("\n")
+            return line
+        if self._input is input and sys.platform == "win32" and sys.stdin.isatty():
+            import getpass
+            return getpass.getpass("")
+        return self._input()
 
     def discard_input(self) -> None:
         pass
@@ -166,6 +250,7 @@ class ConsoleLink:
             if not select.select([sys.stdin], [], [], 0)[0]:
                 return b""
             sys.stdin.readline()
+            self._new_line()
             return self._keyboard.encode("\r")
         except (OSError, ValueError):
             return b""
@@ -496,17 +581,23 @@ class Teletype:
         """read_line for a password. The keyboard prints what is typed, so,
         as timesharing systems did on Teletypes, a patch of overstruck letters
         is printed first and the password is typed on top of it, unreadable.
-        Where the station echoes the keys itself, it simply does not."""
+        Where the station echoes the keys itself, it simply does not. The
+        simulator draws the patch as a black bar and hides the typing."""
         self.write(prompt)
         start = self.column
-        if not self.echo_input and not self.link.echoes_input and start + width <= self.width:
+        if not self.echo_input and start + width <= self.width:  # the keys will print
             for blot in ("M" * width, "W" * width, "X" * width):
                 self.write(blot + "\r" + " " * start)
         saved, self.echo_input = self.echo_input, False
+        hides = hasattr(self.link, "hide_input")  # the simulator: do not show the keys
+        if hides:
+            self.link.hide_input = True
         try:
             return self.read_line(None, timeout=timeout)
         finally:
             self.echo_input = saved
+            if hides:
+                self.link.hide_input = False
 
     def answer_back(self) -> None:
         """Reply to WRU the way an answer-back drum did: with the station's
