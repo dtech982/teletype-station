@@ -148,6 +148,33 @@ def render(telegram: Telegram, style: str, width: int, name: str, place: str = "
     return lines
 
 
+SHEETS = ("auto", "half", "full", "off")
+TEAR = "TEAR HERE"
+
+
+def tear_line(width: int) -> str:
+    """'- - - - - TEAR HERE - - - - -', across the paper."""
+    dashes = "- " * width
+    if width < len(TEAR) + 6:
+        return dashes[:width].rstrip()
+    left = dashes[:(width - len(TEAR) - 2) // 2].rstrip()
+    line = f"{left} {TEAR} "
+    return line + dashes[:width - len(line)].rstrip()
+
+
+def sheet_size(lines: int, sheet: str, full: int) -> int:
+    """Lines from tear line to tear line: half a sheet when the telegram fits
+    on one, else a full sheet ("auto"); or always half or full, growing by half
+    sheets for a telegram that will not fit. 0: no tear lines."""
+    if sheet not in ("auto", "half", "full") or full < 4:
+        return 0
+    half = full // 2
+    size = full if sheet == "full" else half
+    while size < lines + 1:   # the telegram's lines, then the bottom tear line
+        size += half
+    return size
+
+
 def initials(name: str) -> str:
     """'TELETYPE STATION' -> 'TS': the office letters in message numbers."""
     letters = "".join(w[0] for w in re.findall(r"[A-Z]+", name.upper()))[:3]

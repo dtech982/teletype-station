@@ -32,6 +32,13 @@
                placeholder="910 4271" maxlength="9" required>
         <span class="tg-note" id="station" aria-live="polite"></span>
       </label>
+      <div class="tg-code" id="code-box" hidden>
+        <label class="tg-label" for="code">Code printed on the Teletype</label>
+        <input class="art-code-input" id="code" maxlength="4" autocomplete="off"
+               autocapitalize="characters" spellcheck="false" inputmode="text" placeholder="····">
+        <span class="tg-note">This station takes telegrams from the web only with a code its Teletype
+          prints: choose SEND A TELEGRAM on the machine, then C. A code is good for one telegram.</span>
+      </div>
       <label class="tg-field">
         <span class="tg-label">To</span>
         <input class="tg-input" id="to" maxlength="40" autocomplete="off" placeholder="Who it is for">

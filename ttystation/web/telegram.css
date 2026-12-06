@@ -53,6 +53,15 @@
 .tg-note--ok { color: var(--navy); font-style: normal; }
 .tg-note--bad { color: #cc2200; }
 
+.tg-code {
+  display: flex;
+  flex-direction: column;
+  gap: 0.4rem;
+  border: 1px solid var(--gold);
+  background: var(--cream-dark);
+  padding: 0.75rem;
+}
+
 .tg-problem {
   font-family: var(--font-body);
   font-size: 0.85rem;

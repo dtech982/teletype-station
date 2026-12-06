@@ -107,8 +107,13 @@ idle_timeout = 300      # seconds without an answer before the telegram is cance
 style = "classic"       # "classic" types a period telegram blank (its boxed heading takes about 2 minutes at 60 WPM); "plain" is quicker
 service = ""            # class of service typed before the name: "" full rate, "DL" day letter, "NL" night letter, "LT" letter telegram
 max_words = 50          # the longest message a visitor may send; 0 for no limit
+sheet = "auto"          # tear lines around each telegram, the size of a real one: "auto" makes it half a sheet,
+                        # or a full sheet for a longer message; or "half", "full", or "off" for no tear lines
+sheet_lines = 66        # lines on a full sheet: 11 inches at 6 lines an inch
+feed_lines = 6          # blank lines after the bottom tear line, to bring it up to the tear bar
 # Telegrams from the web page, sent to this station's telex number (it must be on the telex network).
-web = false             # true: take them. The page is at /telegram.html on the hosted site.
+web = "code"            # "code": only with a code SEND A TELEGRAM prints here (C), good for one telegram;
+                        # "open": from anyone with the number; "off": none. The page is /telegram on the hosted site.
 filter = true           # keep profanity off the paper, disguised spellings too (web telegrams and telexes)
 filter_words = []       # more words for the filter to stop, e.g. ["DARN"]
 hold = false            # true: web telegrams wait until the operator prints them (SETTINGS, TELEX, G)

@@ -17,6 +17,10 @@ CHOICES = {
     "device.data_bits": (5, 6, 7, 8),
     "device.stop_bits": (1, 1.5, 2),
     "printer.code": ("us", "ita2"),
+    "telegram.web": ("off", "code", "open", True, False),   # true and false: from 0.9.0
+    "telegram.style": ("classic", "plain"),
+    "telegram.service": ("", "DL", "NL", "LT"),
+    "telegram.sheet": ("auto", "half", "full", "off"),
 }
 RANGES = {
     "device.baud": (10, 1200),
@@ -33,6 +37,7 @@ RANGES = {
 }
 # Values whose default is empty text but which may also be a number.
 TEXT_OR_NUMBER = {"about.year"}
+TEXT_OR_BOOL = {"telegram.web"}
 # Whole numbers, whatever their default. Durations may have fractions.
 DURATION_WORDS = ("timeout", "seconds", "minutes", "hours", "after", "speed")
 
@@ -66,6 +71,8 @@ def _kind(value) -> str:
 def _fits(default, value, where: str) -> bool:
     if where in TEXT_OR_NUMBER:
         return isinstance(value, (str, int)) and not isinstance(value, bool)
+    if where in TEXT_OR_BOOL:
+        return isinstance(value, (str, bool))
     if isinstance(default, bool):
         return isinstance(value, bool)
     if isinstance(default, int):

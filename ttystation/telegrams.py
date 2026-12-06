@@ -17,7 +17,7 @@ from datetime import datetime
 from pathlib import Path
 from typing import Callable
 
-from .telegram_form import Numbers, Telegram, render, telegram_body
+from .telegram_form import Numbers, Telegram, render, sheet_size, tear_line, telegram_body
 from .terminal import Teletype
 
 log = logging.getLogger(__name__)
@@ -26,6 +26,23 @@ NUMBERS_FILE = "telegram-number.txt"
 HELD_FILE = "telegram-held.json"
 MAX_HELD = 100
 HELD_DAYS = 30
+
+
+def web_access(config: dict) -> str:
+    """Who may send this station telegrams from the web page: off, code or
+    open. Only a station on the telex network can take them at all."""
+    from .exchange import telegram_access
+    telex = config.get("telex") or {}
+    if not (telex.get("enabled") and telex.get("number") and telex.get("key")):
+        return "off"
+    return telegram_access((config.get("telegram") or {}).get("web", "off"))
+
+
+def page_url(config: dict) -> str:
+    """The telegram page, as a visitor types it: TELETYPE-STATION.VERCEL.APP/TELEGRAM."""
+    from .programs.photo import short_url
+    from .telex import exchange_url
+    return short_url(exchange_url(config) + "/telegram")
 
 
 def station_place(config: dict) -> str:
@@ -56,10 +73,19 @@ def type_telegram(tty: Teletype, config: dict, telegram: Telegram, origin: str =
     lines = render(telegram, style, tty.width, config["station"]["name"],
                    place=station_place(config), telex_number=telex_number(config),
                    charset=tty.charset, origin=origin)
+    settings = config.get("telegram") or {}
+    lines = [""] + lines  # a margin under the top edge
+    size = sheet_size(len(lines), settings.get("sheet", "auto"), int(settings.get("sheet_lines", 66)))
     tty.start_line()
     tty.newline()
+    if size:
+        tty.line(tear_line(tty.width))
     for line in lines:
         tty.line(line.rstrip())
+    if size:
+        tty.newline(size - 1 - len(lines))
+        tty.line(tear_line(tty.width))
+        tty.newline(int(settings.get("feed_lines", 6)))  # up past the tear bar
 
 
 def web_telegram(item: dict, config: dict) -> Telegram:

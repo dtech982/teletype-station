@@ -7,6 +7,8 @@ const $ = (id) => document.getElementById(id);
 
 const form = $('form');
 const fields = { number: $('number'), to: $('to'), text: $('text'), sender: $('sender') };
+const code = $('code');
+const codeBox = $('code-box');
 const send = $('send');
 const problem = $('problem');
 const preview = $('preview');
@@ -41,8 +43,12 @@ function setProblem(text) {
   problem.hidden = !text;
 }
 
+const needsCode = () => station && station.access === 'code';
+const codeValue = () => code.value.toUpperCase().replace(/[^A-Z0-9]/g, '');
+
 function updateSend() {
-  send.disabled = !(station && previewOk && fields.text.value.trim());
+  const codeOk = !needsCode() || codeValue().length === 4;
+  send.disabled = !(station && previewOk && codeOk && fields.text.value.trim());
 }
 
 function note(text, kind) {
@@ -54,6 +60,7 @@ async function lookUp() {
   const number = digits(fields.number.value);
   station = null;
   previewOk = false;
+  codeBox.hidden = true;
   updateSend();
   if (!/^\d{7}$/.test(number)) {
     note(number ? 'A telex number is 7 figures, e.g. 910 4271.' : '', number ? 'bad' : '');
@@ -67,6 +74,7 @@ async function lookUp() {
     if (seq !== lookupSeq) return;
     station = found;
     note(`${found.name}${found.place ? `, ${found.place}` : ''}`, 'ok');
+    codeBox.hidden = !needsCode();
     schedulePreview(0);
   } catch (err) {
     if (seq !== lookupSeq) return;
@@ -82,6 +90,7 @@ function payload(action) {
     to: fields.to.value,
     text: fields.text.value,
     sender: fields.sender.value,
+    code: needsCode() ? codeValue() : '',
   };
 }
 
@@ -115,6 +124,10 @@ function schedulePreview(delay = 600) {
 fields.number.addEventListener('input', () => {
   clearTimeout(lookupTimer);
   lookupTimer = setTimeout(lookUp, 500);
+});
+code.addEventListener('input', () => {
+  code.value = codeValue();
+  updateSend();
 });
 for (const name of ['to', 'text', 'sender']) {
   fields[name].addEventListener('input', () => schedulePreview());
@@ -181,6 +194,7 @@ $('another').addEventListener('click', () => {
   $('receipt').hidden = true;
   form.hidden = false;
   fields.text.value = '';
+  code.value = '';
   history.replaceState(null, '', station ? `?to=${station.number}` : location.pathname);
   schedulePreview(0);
 });

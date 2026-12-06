@@ -67,6 +67,7 @@ class SettingsMenu:
                    "C": self.station.doctor, "R": lambda: self.restart(Screens(self))}
         if photo:
             screens["L"] = self.station.long_photo
+        tty.line("TYPE MENU AT ANY QUESTION TO LEAVE SETTINGS FOR THE MAIN MENU.")
         while True:
             tty.newline()
             tty.line("SETTINGS")
@@ -224,9 +225,10 @@ class TelexSettings:
             if self.joined() or copies:
                 tty.line(f"  R  REPRINT RECEIVED TELEXES ({copies})")
             if self.joined():
-                g = self.config["telegram"]
+                from .exchange import telegram_access
+                access = telegram_access(self.config["telegram"]["web"])
                 waiting = len(self.held.items())
-                tty.line(f"  G  WEB TELEGRAMS: {'ON' if g['web'] else 'OFF'}"
+                tty.line(f"  G  WEB TELEGRAMS: {WEB_WORDS[access]}"
                          + (f", {waiting} WAITING" if waiting else ""))
                 tty.line("  X  LEAVE THE TELEX NETWORK")
             choice = (self.ask("CHOICE, OR CAR RET TO GO BACK: ") or "")[:1]
@@ -626,6 +628,9 @@ class TelexSettings:
             tty.paragraph(f"LAST PROBLEM: {problem.upper()}")
 
 
+WEB_WORDS = {"off": "OFF", "code": "WITH A CODE PRINTED HERE", "open": "FROM ANYONE"}
+
+
 class WebTelegrams:
     """Telegrams sent to this station from the web page, by its telex number."""
 
@@ -640,14 +645,15 @@ class WebTelegrams:
 
     def run(self) -> None:
         tty, g = self.tty, self.g
-        actions = {"O": lambda: self.toggle("web"), "F": lambda: self.toggle("filter"),
+        actions = {"O": self.who_may_send, "F": lambda: self.toggle("filter"),
                    "H": lambda: self.toggle("hold"), "W": self.words, "A": self.waiting}
         while True:
             number = show_number(normal_number(self.telex.t["number"]) or "")
             waiting = len(self.telex.held.items())
             tty.newline()
             tty.line(f"WEB TELEGRAMS TO {number}")
-            tty.line(f"  O  TAKE TELEGRAMS FROM THE WEB PAGE: {'ON' if g['web'] else 'OFF'}")
+            from .exchange import telegram_access
+            tty.line(f"  O  WHO MAY SEND FROM THE WEB PAGE: {WEB_WORDS[telegram_access(g['web'])]}")
             tty.line(f"  F  WORD FILTER: {'ON' if g['filter'] else 'OFF'}")
             tty.line(f"  W  MORE WORDS FOR THE FILTER: {len(g['filter_words'])}")
             tty.line(f"  H  HOLD THEM UNTIL THE OPERATOR PRINTS THEM: {'ON' if g['hold'] else 'OFF'}")
@@ -661,12 +667,24 @@ class WebTelegrams:
                 continue
             action()
 
+    def who_may_send(self) -> None:
+        tty = self.tty
+        tty.line("  N  NOBODY")
+        tty.line("  C  ONLY WITH A CODE: SEND A TELEGRAM PRINTS ONE HERE, GOOD FOR ONE TELEGRAM")
+        tty.line("  A  ANYONE WITH THIS STATION'S TELEX NUMBER")
+        choice = (self.ask("CHOICE, OR CAR RET TO LEAVE IT: ") or "")[:1]
+        access = {"N": "off", "C": "code", "A": "open"}.get(choice)
+        if access is None:
+            tty.line("NOTHING CHANGED." if not choice else "NOT UNDERSTOOD. NOTHING CHANGED.")
+            return
+        self.telex.changed({("telegram", "web"): access})
+        if access == "open":
+            tty.paragraph("ANYONE WITH THIS STATION'S TELEX NUMBER CAN NOW SEND IT A TELEGRAM FROM "
+                          "THE WEB PAGE.")
+
     def toggle(self, key: str) -> None:
         on = not self.g[key]
         self.telex.changed({("telegram", key): on})
-        if key == "web" and on:
-            self.tty.paragraph("ANYONE WITH THIS STATION'S TELEX NUMBER CAN NOW SEND IT A TELEGRAM "
-                               "FROM THE WEB PAGE: /TELEGRAM.HTML ON THE HOSTED SITE.")
         if key == "filter" and not on:
             self.tty.paragraph("THE WORD FILTER IS OFF: WEB TELEGRAMS AND TELEXES PRINT AS THEY "
                                "ARE SENT.")

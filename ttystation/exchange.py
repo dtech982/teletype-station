@@ -33,12 +33,14 @@ sender being told, so a blocked sender has no reason to try another way.
                     with no such token set, no station can be removed by anyone else)
 
 Telegrams from the web (no login), addressed to a station by its telex number,
-for stations that accept them (their [telegram] web setting):
+for stations that accept them (their [telegram] web setting): from anyone
+("open"), or only with a code the station's Teletype printed ("code"), good
+for one telegram:
 
     POST /api/telex {"action": "telegram_station", "number"}     who it is, and if it accepts
     POST /api/telex {"action": "telegram_preview", "number", "to", "text", "sender"}
                     the typed telegram, line by line, as the station will print it
-    POST /api/telex {"action": "telegram", "number", "to", "text", "sender"}
+    POST /api/telex {"action": "telegram", "number", "to", "text", "sender", "code"}
                     -> {"ref"}: the sender's receipt, for
     POST /api/telex {"action": "telegram_status", "ref"}         waiting, held, printed, declined
 
@@ -109,6 +111,10 @@ TELEGRAM_LOOKS = (600, 3600)    # previews, look-ups and status checks per addre
 TELEGRAM_WORDS = 50             # the longest web telegram
 TELEGRAM_KEEP = 30 * 86400      # how long a sender can see what became of a telegram
 TELEGRAM_STATES = ("printed", "held", "declined")
+TELEGRAM_ACCESS = ("off", "code", "open")
+TELEGRAM_CODE_TTL = 30 * 60     # a code printed at the station lasts this long, for one telegram
+TELEGRAM_CODES = (60, 3600)     # codes a station prints an hour
+TELEGRAM_BAD_CODE = (10, 3600)  # wrong codes from one address an hour: 4 characters, no guessing
 MAX_FILTER_WORDS = 100
 MAX_DIRECTORY = 5000            # listed stations; past this, new stations join unlisted
 
@@ -175,6 +181,14 @@ def default_answerback(number: str, name: str, place: str) -> str:
     if not words:  # one long word: cut it
         words = [clean_text(name, MAX_FIELD)[:max(room, 0)]]
     return " ".join(part for part in (figures, *words, code) if part)[:MAX_ANSWERBACK]
+
+
+def telegram_access(value: object) -> str:
+    """Who may send a station telegrams from the web: off, code or open
+    (true and false, from older settings, are open and off)."""
+    if value is True:
+        return "open"
+    return value if value in TELEGRAM_ACCESS else "off"
 
 
 def clean_numbers(value: object) -> list[str]:
@@ -276,6 +290,8 @@ class Exchange:
                                   data.get("state"))
         if action == "telegram_report":
             return self.telegram_report(me, data.get("ref"), data.get("state"))
+        if action == "telegram_code":
+            return self.telegram_code(me)
         raise JobError(400, f"Unknown action {action!r}.")
 
     def _lookup_limit(self, me: dict) -> None:
@@ -304,7 +320,7 @@ class Exchange:
             if field in data:
                 record[field] = clean_numbers(data[field])
         if "telegrams" in data:
-            record["telegrams"] = bool(data["telegrams"])
+            record["telegrams"] = telegram_access(data["telegrams"])
         if "filter" in data:
             record["filter"] = bool(data["filter"])
         if "filter_words" in data:
@@ -489,16 +505,48 @@ class Exchange:
             return self.telegram_status(data.get("ref"))
         number = valid_number(data.get("number"))
         to = self._station(number)
-        if to is None or not to.get("telegrams"):
+        access = telegram_access(to.get("telegrams")) if to else "off"
+        if access == "off":
             # Unknown, retired, or not taking telegrams: the same answer for all.
             raise JobError(404, "No station at that number takes telegrams from the web.")
         if action == "telegram_station":
             return {"number": number, "name": to["name"], "place": to.get("place", ""),
-                    "answerback": to["answerback"], "max_words": TELEGRAM_WORDS}
+                    "answerback": to["answerback"], "max_words": TELEGRAM_WORDS, "access": access}
         telegram = self._telegram_fields(data)
         if action == "telegram_preview":
             return self._preview(to, telegram)
-        return self.send_telegram(ip, to, telegram)
+        code_key = self._check_code(ip, to, data.get("code")) if access == "code" else None
+        sent = self.send_telegram(ip, to, telegram)
+        if code_key:
+            self.store.delete(code_key)  # one telegram a code
+        return sent
+
+    def _check_code(self, ip: str, to: dict, code: object) -> str:
+        """The store key of a code the station printed, or JobError."""
+        if self.limiter.over("tg-badcode", ip, TELEGRAM_BAD_CODE):
+            raise JobError(429, "Too many wrong codes from this address. Please wait a while.")
+        code = re.sub(r"[\s-]", "", code).upper() if isinstance(code, str) else ""
+        key = f"tty:telex:tgcode:{to['number']}:{code}"
+        if not re.fullmatch(r"[A-Z0-9]{4}", code) or self.store.get(key) is None:
+            self.limiter.hit("tg-badcode", ip, TELEGRAM_BAD_CODE)
+            raise JobError(403, "That code is not right, or it has run out. The Teletype prints a "
+                                "new one: SEND A TELEGRAM, then C.")
+        return key
+
+    def telegram_code(self, me: dict) -> dict:
+        """A code for the station's Teletype to print: it lets one telegram
+        through from the web page, for TELEGRAM_CODE_TTL."""
+        if telegram_access(me.get("telegrams")) == "off":
+            raise JobError(403, "This station does not take telegrams from the web.")
+        if self.limiter.hit("tg-codes", me["number"], TELEGRAM_CODES):
+            raise JobError(429, "Too many codes this hour. Please wait a while.")
+        from .jobs import generate_code
+        for _ in range(20):
+            code = generate_code()
+            if self.store.set(f"tty:telex:tgcode:{me['number']}:{code}", "1", TELEGRAM_CODE_TTL,
+                              nx=True):
+                return {"code": code, "minutes": TELEGRAM_CODE_TTL // 60}
+        raise JobError(503, "No code could be made. Please try again.")
 
     def _telegram_fields(self, data: dict) -> dict:
         raw = {k: data.get(k) if isinstance(data.get(k), str) else "" for k in ("to", "text", "sender")}

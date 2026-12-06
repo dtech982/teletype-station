@@ -317,6 +317,12 @@ station feels right to first-timers and to people who once ran one:
 | **BELL** | Rings the bell on the machine itself; the station ignores it. |
 | **LTRS, FIGS** | Shift between letters and figures, as always. |
 
+**MENU**, typed as the answer to any question, goes straight back to the
+main menu: from a program, a submenu, or anywhere in SETTINGS, however many
+screens deep. The banner at start-up says so, and SETTINGS says so on the way
+in. (Only the word on its own counts: a telegram that says "MENU" among other
+words is just a telegram.)
+
 ## Stopping a printout
 
 Anything long can be stopped, and the station keeps running:
@@ -489,6 +495,13 @@ HAPPY BIRTHDAY STOP SEE YOU SATURDAY STOP DIMA
   letter telegram, or nothing for full rate.
 - A message longer than `max_words` (50) is refused and asked for again; an
   empty one cancels the telegram.
+- **Tear lines** mark a sheet the size of a real telegram: half a sheet
+  (33 lines, 5 1/2 inches at 6 lines an inch) when the telegram fits on one,
+  which any telegram within the 50-word limit does, or a full sheet (66 lines)
+  for a longer one. The paper then feeds `feed_lines` (6) more, to bring the
+  bottom tear line up to the tear bar. `sheet` chooses "auto", "half", "full",
+  or "off" for no tear lines; `sheet_lines` is a full sheet's lines, for
+  paper or spacing that differ.
 
 The settings are in `[telegram]`, and at the Teletype under SETTINGS, then
 ALL SETTINGS, then TELEGRAM.
@@ -503,9 +516,33 @@ shows the telegram exactly as the Teletype will type it. The station types
 it on its blank when the machine is free, never in the middle of something
 else, and the sender's receipt (e.g. `K7Q4-MX2P`) shows when it printed.
 
-A station takes web telegrams only once it is on the telex network and the
-operator switches them on (SETTINGS, TELEX, G, or `web = true` in
-`[telegram]`). Every station decides for itself:
+A station takes web telegrams only once it is on the telex network. Who may
+send them is the station's choice (`web` in `[telegram]`, or SETTINGS, TELEX,
+G, then O):
+
+- **`code`** (the default): only with a code the Teletype prints. SEND A
+  TELEGRAM says how to send one from a phone, and that this machine takes
+  them only with a code; typing C prints one, in the same style as the photo
+  printer:
+
+  ```
+  ON YOUR PHONE, GO TO
+      TELETYPE-STATION.VERCEL.APP/TELEGRAM
+  ENTER TELEX NUMBER 910 3561 AND THIS CODE:
+
+      CODE  K 7 H X
+
+  THE CODE IS GOOD FOR ONE TELEGRAM, FOR 30 MINUTES. IT PRINTS HERE WHEN THE
+  MACHINE IS FREE.
+  ```
+
+  The page then asks for the code. Wrong codes are limited to 10 an hour from
+  one address, so they cannot be guessed.
+- **`open`**: from anyone with the station's telex number. SEND A TELEGRAM
+  says so, under the address and number.
+- **`off`**: none, and SEND A TELEGRAM says nothing about phones.
+
+Every station also decides:
 
 - **Word filter** (`filter`, on by default) keeps profanity off the paper:
   of web telegrams and of telexes. It sees through the usual disguises:

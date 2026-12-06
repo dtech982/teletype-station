@@ -28,7 +28,8 @@ from datetime import datetime
 from pathlib import Path
 from typing import Callable
 
-from .exchange import AREAS, MAX_ANSWERBACK, clean_message, clean_text, default_answerback, normal_number
+from .exchange import (AREAS, MAX_ANSWERBACK, clean_message, clean_text, default_answerback,
+                       normal_number, telegram_access)
 from .terminal import PrintStopped, Teletype
 from .text import stamp
 
@@ -130,6 +131,10 @@ class TelexClient:
             payload["state"] = state  # a web telegram: printed, held or declined
         self.call(payload)
 
+    def telegram_code(self) -> dict:
+        """A code for the Teletype to print: one telegram from the web page."""
+        return self.call({"action": "telegram_code"})
+
     def telegram_report(self, ref: str, state: str) -> None:
         """A held web telegram was printed or declined here."""
         self.call({"action": "telegram_report", "ref": ref, "state": state})
@@ -151,7 +156,7 @@ def profile_settings(config: dict) -> dict:
             "place": t["place"] or config["weather"]["place"],
             "answerback": t["answerback"], "listed": t["listed"], "accept": t["accept"],
             "approved": t["approved"], "block": t["block"],
-            "telegrams": bool(g.get("web", False)), "filter": bool(g.get("filter", True)),
+            "telegrams": telegram_access(g.get("web", "off")), "filter": bool(g.get("filter", True)),
             "filter_words": list(g.get("filter_words") or [])}
 
 
@@ -561,7 +566,7 @@ class Mailroom:
         anything printed."""
         from .telegrams import print_web_telegram
         settings = self.config.get("telegram") or {}
-        if not settings.get("web", False):
+        if telegram_access(settings.get("web", "off")) == "off":
             self._acknowledge(item, receipt=False, state="declined")
             return False
         if self.filter and self.filter.check(item["text"], item.get("to_name", ""),

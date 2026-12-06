@@ -138,6 +138,39 @@ class ExchangeTelegramTests(unittest.TestCase):
         self.assertEqual(caught.exception.status, 429)
         self.assertIn("ref", self.send(ip="3.3.3.3"))  # another address still can
 
+    def test_code_only(self):
+        self.station(self.a, KEY_A, action="profile", telegrams="code")
+        self.assertEqual(self.web("telegram_station", number=self.a["number"])["access"], "code")
+        self.assertIn("lines", self.web("telegram_preview", number=self.a["number"], text="HI"))
+        with self.assertRaises(JobError) as caught:
+            self.send()                       # no code
+        self.assertEqual(caught.exception.status, 403)
+        code = self.station(self.a, KEY_A, action="telegram_code")["code"]
+        self.assertRegex(code, r"^[A-Z0-9]{4}$")
+        self.assertIn("ref", self.send(code=f" {code[:2]}-{code[2:].lower()}"))
+        with self.assertRaises(JobError):     # one telegram a code
+            self.send(code=code)
+
+    def test_codes_cannot_be_guessed(self):
+        self.station(self.a, KEY_A, action="profile", telegrams="code")
+        for _ in range(10):
+            with self.assertRaises(JobError) as caught:
+                self.send(code="ZZZZ", ip="4.4.4.4")
+            self.assertEqual(caught.exception.status, 403)
+        code = self.station(self.a, KEY_A, action="telegram_code")["code"]
+        with self.assertRaises(JobError) as caught:  # even the right one, from that address
+            self.send(code=code, ip="4.4.4.4")
+        self.assertEqual(caught.exception.status, 429)
+
+    def test_no_codes_when_off(self):
+        with self.assertRaises(JobError) as caught:
+            self.station(self.b, KEY_B, action="telegram_code")
+        self.assertEqual(caught.exception.status, 403)
+
+    def test_old_true_means_open(self):
+        self.station(self.b, KEY_B, action="profile", telegrams=True)
+        self.assertEqual(self.web("telegram_station", number=self.b["number"])["access"], "open")
+
     def test_unknown_receipt(self):
         with self.assertRaises(JobError) as caught:
             self.web("telegram_status", ref="ZZZZZZZZ")
@@ -164,6 +197,11 @@ class FakeClient:
 
     def telegram_report(self, ref, state):
         self.reports.append((ref, state))
+
+    def telegram_code(self):
+        if getattr(self, "fail", None):
+            raise self.fail
+        return {"code": "K7HX", "minutes": 30}
 
 
 def telegram(number, text="HAPPY BIRTHDAY. SEE YOU SATURDAY.", ref="K7Q4MX2P"):
@@ -278,7 +316,7 @@ hold = true
         station = self.make(["TTY1", "T", "G", "A", "1", "YES", "1", "NO", "", "", "", ""])
         station.operator("SETTINGS")
         out = self.out()
-        self.assertIn("  G  WEB TELEGRAMS: ON, 2 WAITING", out)
+        self.assertIn("  G  WEB TELEGRAMS: FROM ANYONE, 2 WAITING", out)
         self.assertIn("  A  WAITING FOR THE OPERATOR: 2", out)
         self.assertIn("TO MARGARET: HAPPY BIRTHDAY. SEE YOU SATURDAY. FROM DIMA", out)
         self.assertIn("T E L E G R A M", out)
@@ -287,12 +325,13 @@ hold = true
         self.assertEqual(self.held.items(), [])
 
     def test_switches_and_words(self):
-        station = self.make(["TTY1", "T", "G", "O", "F", "W", "DARN HECK", "", "", "", ""])
+        station = self.make(["TTY1", "T", "G", "O", "C", "F", "W", "DARN HECK", "", "", "", ""])
         station.operator("SETTINGS")
         import tomllib
         saved = tomllib.loads(self.path.read_text())["telegram"]
         self.assertEqual((saved["web"], saved["filter"], saved["filter_words"]),
-                         (False, False, ["DARN", "HECK"]))
+                         ("code", False, ["DARN", "HECK"]))
+        self.assertEqual(self.client.profiles[-1]["telegrams"], "code")
         self.assertEqual(self.client.profiles[-1]["filter_words"], ["DARN", "HECK"])
         self.assertIn("THE WORD FILTER IS OFF", self.out())
 
@@ -307,3 +346,144 @@ hold = true
             self.assertEqual(main(["telex", "decline", "2", "--config", str(self.path)]), 0)
         self.assertIn("Declined", said.getvalue())
         self.assertEqual([h["ref"] for h in self.held.items()], ["K7Q4MX2P"])
+
+
+class ProgramTests(unittest.TestCase):
+    """SEND A TELEGRAM says how to send one from a phone, and prints a code."""
+
+    def run_program(self, typed, web, client=True, fail=None):
+        from ttystation.programs.telegram import TelegramProgram
+        folder = self.enterContext(tempfile.TemporaryDirectory())
+        config = copy.deepcopy(DEFAULTS)
+        config["station"].update(cache_dir=folder, name="TELETYPE STATION")
+        config["telex"].update(enabled=True, number="9103561", key="k" * 24)
+        config["relay"]["url"] = "https://teletype-station.vercel.app"
+        config["telegram"]["web"] = web
+        services = {}
+        if client:
+            services["telex"] = FakeClient()
+            services["telex"].fail = fail
+        link = KeyboardLink(typed)
+        tty = Teletype(link, partial(BaudotCodec))
+        TelegramProgram({**config["telegram"], "idle_timeout": 5}, config, services).run(tty)
+        return BaudotCodec().decode(bytes(link.sent)).replace("\r", "").replace("\n", " ")
+
+    def test_open(self):
+        out = self.run_program(["MOM", "HOME SOON.", "ADA"], "open")
+        self.assertIn("FROM A PHONE OR COMPUTER: GO TO TELETYPE-STATION.VERCEL.APP/TELEGRAM AND "
+                      "SEND IT TO TELEX NUMBER 910 3561.", out)
+        self.assertIn("TAKES TELEGRAMS FROM ANYONE ON THE INTERNET", out)
+        self.assertNotIn("C FOR A CODE", out)
+        self.assertIn("HOME SOON STOP ADA", out)
+
+    def test_code(self):
+        out = self.run_program(["C"], "code")
+        self.assertIn("ONLY WITH A CODE PRINTED HERE", out)
+        self.assertIn("CODE  K 7 H X", out)
+        self.assertIn("ENTER TELEX NUMBER 910 3561 AND THIS CODE", out)
+        self.assertIn("GOOD FOR ONE TELEGRAM, FOR 30 MINUTES", out)
+        self.assertNotIn("TO:", out)
+
+    def test_code_mode_can_still_type_here(self):
+        out = self.run_program(["", "MOM", "HOME SOON.", "ADA"], "code")
+        self.assertIn("C FOR A CODE", out)
+        self.assertIn("HOME SOON STOP ADA", out)
+
+    def test_no_code_without_the_exchange(self):
+        from ttystation.telex import TelexError
+        out = self.run_program(["C", "MOM", "HOME SOON.", "ADA"], "code", fail=TelexError("down"))
+        self.assertIn("CANNOT BE REACHED NOW. PLEASE WRITE YOUR TELEGRAM HERE INSTEAD", out)
+        self.assertIn("HOME SOON STOP ADA", out)
+
+    def test_off_or_not_on_the_network(self):
+        for web, client in (("off", True), ("open", False)):
+            out = self.run_program(["MOM", "HOME SOON.", "ADA"], web, client)
+            self.assertNotIn("PHONE", out)
+            self.assertIn("HOME SOON STOP ADA", out)
+
+
+class SheetTests(unittest.TestCase):
+    """Tear lines around a telegram, the size of a real one."""
+
+    def lines(self, message, **settings):
+        from ttystation.programs.telegram import TelegramProgram
+        config = copy.deepcopy(DEFAULTS)
+        config["station"]["cache_dir"] = self.enterContext(tempfile.TemporaryDirectory())
+        config["telegram"].update(max_words=0, **settings)
+        link = KeyboardLink(["MOM", message, "ADA"])
+        TelegramProgram(config["telegram"], config, {}).run(Teletype(link, partial(BaudotCodec)))
+        return BaudotCodec().decode(bytes(link.sent)).replace("\r", "").split("\n")
+
+    def tears(self, lines):
+        return [i for i, line in enumerate(lines) if "TEAR HERE" in line]
+
+    def test_half_sheet(self):
+        lines = self.lines("HOME SOON.")
+        top, bottom = self.tears(lines)
+        self.assertEqual(bottom - top, 33)
+        self.assertEqual(len(lines) - bottom - 1, 7)  # 6 to clear the tear bar, then the line ends
+        self.assertLessEqual(max(len(line) for line in lines), 72)
+
+    def test_longer_takes_a_full_sheet(self):
+        # (a typed line holds only so much, so a shorter sheet stands in for a long message)
+        top, bottom = self.tears(self.lines("HOME SOON.", sheet_lines=30))
+        self.assertEqual(bottom - top, 30)
+        top, bottom = self.tears(self.lines("HOME SOON.", sheet_lines=44))
+        self.assertEqual(bottom - top, 22)
+
+    def test_full_or_none(self):
+        top, bottom = self.tears(self.lines("HOME SOON.", sheet="full"))
+        self.assertEqual(bottom - top, 66)
+        self.assertEqual(self.tears(self.lines("HOME SOON.", sheet="off")), [])
+
+    def test_sizes(self):
+        from ttystation.telegram_form import sheet_size, tear_line
+        self.assertEqual([sheet_size(n, "auto", 66) for n in (10, 32, 33, 65, 66)], [33, 33, 66, 66, 99])
+        self.assertEqual(sheet_size(10, "off", 66), 0)
+        for width in (20, 40, 72, 100):
+            self.assertLessEqual(len(tear_line(width)), width)
+
+
+class MainMenuWordTests(unittest.TestCase):
+    """MENU at any question goes straight back to the main menu."""
+
+    def station(self, typed):
+        config = copy.deepcopy(DEFAULTS)
+        config["station"]["operator_code"] = "TTY1"
+        config["station"]["cache_dir"] = self.enterContext(tempfile.TemporaryDirectory())
+        programs = load_programs(config, {})
+        self.link = KeyboardLink(typed)
+        tty = Teletype(self.link, partial(BaudotCodec))
+        tty.menu_word = True  # as Station.run sets it
+        return Station(tty, config, programs, build_menu(config, programs))
+
+    def out(self):
+        return BaudotCodec().decode(bytes(self.link.sent)).replace("\r", "")
+
+    def test_from_deep_in_settings(self):
+        station = self.station(["TTY1", "S", "MENU"])
+        self.assertTrue(station.operator("SETTINGS"))
+        out = self.out()
+        self.assertIn("TYPE MENU AT ANY QUESTION TO LEAVE SETTINGS", out)
+        self.assertIn("ALL SETTINGS. SECTIONS:", out)
+        self.assertTrue(out.rstrip().endswith("LEFT SETTINGS."))
+
+    def test_from_a_program(self):
+        station = self.station(["MOM", "MENU"])
+        telegram = next(p for p in station.programs if p.name == "telegram")
+        station.run_program(telegram)
+        self.assertIn("MESSAGE: ", self.out())
+        self.assertNotIn("FROM:", self.out())
+        self.assertNotIn("FAULT", self.out())
+
+    def test_from_a_submenu(self):
+        from ttystation.programs import Category
+        station = self.station(["MENU"])
+        games = next(e for e in station.entries if isinstance(e, Category) and e.key == "G")
+        station.submenu(games)  # returns, for the main menu
+        self.assertIn("SELECTION: ", self.out())
+
+    def test_only_at_the_station(self):
+        link = KeyboardLink(["MENU"])
+        tty = Teletype(link, partial(BaudotCodec))  # menu_word off: an answer like any other
+        self.assertEqual(tty.read_line("?"), "MENU")

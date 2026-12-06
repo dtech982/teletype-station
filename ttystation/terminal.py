@@ -55,6 +55,14 @@ BLANK_CODE = 0x00   # what CAR RET often becomes when pressed mid-character (see
 MAX_INPUT = 500  # characters kept from one typed line (about 7 lines of paper)
 
 
+MENU_WORD = "MENU"
+
+
+class MainMenu(Exception):
+    """MENU was typed at a question: go straight back to the main menu, from
+    however deep in menus the visitor or operator is (see Station)."""
+
+
 class PrintStopped(Exception):
     """Raised out of Teletype.write when a stop was requested."""
 
@@ -342,6 +350,7 @@ class Teletype:
         self._maybe_typed = False  # a CAR RET that was typed, or the first echo heard
         self._resync_until = 0.0
         self.quiet_codes = 0  # codes printed since the last bell or keyboard input
+        self.menu_word = False  # the station sets this: MENU at any question raises MainMenu
 
     @property
     def charset(self) -> frozenset[str]:
@@ -565,7 +574,10 @@ class Teletype:
                 if ch == "\r":
                     self.quiet_codes = 0
                     self._end_input()
-                    return "".join(chars).strip()
+                    answer = "".join(chars).strip()
+                    if self.menu_word and answer.replace(" ", "") == MENU_WORD:
+                        raise MainMenu
+                    return answer
                 if ch == WRU:
                     self.quiet_codes = 0
                     self.answer_back()

@@ -10,7 +10,7 @@ from contextlib import contextmanager
 
 from . import __version__
 from .programs import Category, Program
-from .terminal import PrintStopped, Teletype
+from .terminal import MainMenu, PrintStopped, Teletype
 from .text import stamp
 from .update import RestartRequested, brief, update
 
@@ -18,6 +18,7 @@ log = logging.getLogger(__name__)
 
 
 HINT = "TYPE A LETTER, THEN CAR RET."
+MENU_HINT = "TYPE MENU AT ANY QUESTION TO COME BACK TO THE MAIN MENU."
 # Typed in full at the main menu; not shown on it.
 OPERATOR_COMMANDS = ("VERSION", "UPDATE", "DOCTOR", "LONGPHOTO", "SETTINGS")
 CODE_TRIES = 3            # wrong operator codes allowed...
@@ -59,6 +60,7 @@ class Station:
         tty.line(self.config["station"]["name"])
         tty.line(f"{stamp()}   SOFTWARE VERSION {__version__}")
         tty.rule()
+        tty.line(MENU_HINT)
 
     def menu(self, entries=None, heading: str | None = None, hint: str = HINT) -> None:
         tty = self.tty
@@ -71,6 +73,7 @@ class Station:
         tty.line(hint)
 
     def run(self) -> None:
+        self.tty.menu_word = True  # MENU at any question comes back here
         self.banner()
         for lookup in self.lookups:
             lookup.start()
@@ -111,7 +114,7 @@ class Station:
         self.menu(category.items, heading=category.title,
                   hint="TYPE A LETTER, OR JUST CAR RET. FOR THE MAIN MENU.")
         while True:
-            choice = self.ask("SELECTION: ", timeout=self.submenu_timeout)
+            choice = self.ask("SELECTION: ", timeout=self.submenu_timeout)  # MENU: None too
             if not choice:  # CAR RET alone, no answer, or BREAK
                 return
             program = by_key.get(choice[0])
@@ -134,6 +137,9 @@ class Station:
         while True:
             try:
                 answer = self.tty.read_line(prompt, timeout=wait, quiet_timeout=True)
+            except MainMenu:  # MENU at the main menu: print it again
+                self.visitor_came()
+                return ""
             except PrintStopped:  # BREAK at the prompt
                 self.tty.recover(None)
                 self.visitor_came()
@@ -167,6 +173,8 @@ class Station:
         and the caller goes back to the main menu."""
         try:
             return self.tty.read_line(prompt, timeout=timeout)
+        except MainMenu:
+            return ""
         except PrintStopped:
             self.tty.recover(None)
             return None
@@ -280,6 +288,8 @@ class Station:
 
             result = update(say, show, tick=lambda: tty.write("."), confirm=confirm,
                             check=tty.check_stop, installing=installing)
+        except MainMenu:
+            return True
         except PrintStopped:
             tty.recover("--- UPDATE STOPPED. NOTHING WAS CHANGED. ---")
             return True
@@ -296,6 +306,8 @@ class Station:
             if not self.operator_code_ok(required=True):
                 return False
             SettingsMenu(self).run()
+        except MainMenu:
+            self.tty.line("LEFT SETTINGS.")
         except PrintStopped:
             self.tty.recover("--- LEFT SETTINGS ---")
         return True
@@ -389,6 +401,8 @@ class Station:
                 program.run(self.tty, long=True)
             else:
                 program.run(self.tty)
+        except MainMenu:  # MENU typed at one of the program's questions
+            self.tty.start_line()
         except PrintStopped as stop:
             self.stopped(program, stop.reason)
         except KeyboardInterrupt:
