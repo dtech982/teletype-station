@@ -37,7 +37,7 @@ DEFAULTS: dict = {
         "operator_code": "",  # opens SETTINGS, and installing an update, at the Teletype; set it here only
         # Programs that are switched on. station.menu decides where they appear.
         "programs": ["about", "news", "weather", "telegram", "photo", "hangman", "guess",
-                     "banner", "baudot"],
+                     "headline", "banner", "baudot"],
         # Main menu, in order: a program name, or a submenu {key, title, programs}.
         # Short menus print faster; a submenu of one program shows it directly.
         "menu": [
@@ -47,7 +47,7 @@ DEFAULTS: dict = {
             "telex",
             {"key": "P", "title": "PRINT SOMETHING TO TAKE HOME",
              "programs": ["photo", "banner", "baudot"]},
-            {"key": "G", "title": "GAMES", "programs": ["hangman", "guess"]},
+            {"key": "G", "title": "GAMES", "programs": ["hangman", "guess", "headline"]},
         ],
         "submenu_timeout": 120, # seconds a submenu waits before going back
         "calibration_file": "calibration.toml",  # written by `ttystation calibrate`
@@ -149,6 +149,16 @@ DEFAULTS: dict = {
         "low": 1,
         "high": 100,
         "idle_timeout": 300,
+    },
+    "headline": {
+        "paper": "",            # the newspaper's name; empty: THE <station name> GAZETTE
+        "max_chars": 16,        # longest word a visitor may give
+        "feed_lines": 6,
+        "idle_timeout": 300,
+        "briefs": 3,            # one-line headlines under the story, IN OTHER NEWS; 0 for none
+        "only_mine": False,     # true: only the stories and briefs below, not the built-in ones
+        "stories": [],          # more front pages: [[headline.stories]] headline, deck, story
+        "brief_headlines": [],  # more IN OTHER NEWS headlines, e.g. ["{NAME} OPENS {THING} MUSEUM"]
     },
     "banner": {
         "max_chars": 20,        # longest name accepted

@@ -6,7 +6,8 @@ Baudot Teletype machines (Model 14, 15, 28 class, 60 WPM, 45.45 baud).
 A visitor picks an option on the Teletype keyboard and the machine prints the
 result: a short introduction to the machine, wire news, a weather report, a telegram they compose, their photo
 as character art, a game
-(hangman, or the machine guessing a number they think of), their name as a
+(hangman, the machine guessing a number they think of, or a newspaper front
+page made from five words they give), their name as a
 block-letter banner to tear off and keep, or their name in Baudot code with an
 explanation of how the machine sends it. Everything
 runs in an on-screen simulator, so the software can be developed and
@@ -29,6 +30,7 @@ SELECTION: G
 GAMES
   H  HANGMAN
   G  THE MACHINE GUESSES YOUR NUMBER
+  F  MAKE THE FRONT PAGE
 TYPE A LETTER, OR JUST CAR RET. FOR THE MAIN MENU.
 SELECTION:
 ```
@@ -363,6 +365,59 @@ where to tear the paper off:
 
 Both are under SETTINGS, ALL SETTINGS, PRINTER. Idle-mode wire stories,
 time checks and line tests have none: they run on, like a wire room's roll.
+
+## Make the front page
+
+Headline mad libs, under GAMES. The machine asks for five words: a person's
+name, a city or town, an animal, a thing, and a verb ending in ED. CAR RET
+alone and "the editor" picks one. Then it types tomorrow's front page between
+tear lines:
+
+```
+                      THE TELETYPE STATION GAZETTE
+------------------------------------------------------------------------
+VOL. 1  NO. 340      SAN JOSE, CALIF., SUN. DEC. 6, 2026      FIVE CENTS
+------------------------------------------------------------------------
+
+                               E X T R A
+
+ G I R A F F E   J U G G L E D   F I R S T   N A T I O N A L   B A N K
+         BOLD DAYLIGHT CAPER IN PARIS: GETAWAY ON AN ACCORDION
+
+PARIS, DEC. 6 (TELETYPE) -- POLICE ARE SEEKING A GIRAFFE WHO JUGGLED THE
+FIRST NATIONAL BANK AT NOON AND FLED WITH 99 DOLLARS. ADA, A TELLER,
+CALLED IT 'VERY POLITE ABOUT THE WHOLE THING.'
+
+                         (CONTINUED ON PAGE 8)
+
+IN OTHER NEWS
+  ACCORDION PRICES DOUBLE IN PARIS
+  ADA DENIES ALL KNOWLEDGE OF GIRAFFE
+  PARIS ZOO GETS SECOND GIRAFFE
+------------------------------------------------------------------------
+```
+
+- About 20 stories are built in, one picked at random each time, and 20
+  IN OTHER NEWS headlines (briefs), three of them on each page. `briefs`
+  sets how many (0 to 6; 0 for none).
+- The words go through the station's word filter (`[telegram] filter`); a
+  word it stops is asked for again.
+- `[headline] paper` names the newspaper (empty: THE station name GAZETTE).
+- Add your own briefs with `brief_headlines = ["{NAME} OPENS {THING} MUSEUM"]`
+  (or at the Teletype, SETTINGS, ALL SETTINGS, HEADLINE), and your own
+  stories in `config.toml`; `only_mine = true` prints only yours:
+
+  ```toml
+  [[headline.stories]]
+  headline = "{ANIMAL} OPENS BAKERY IN {PLACE}"
+  deck = "LINE AROUND THE BLOCK: {NAME} BUYS FIRST LOAF"
+  story = "{PLACE}, {DATE} (TELETYPE) -- THE NEW BAKERY SOLD {NUMBER} PIES BY NOON."
+  ```
+
+  The blanks are `{NAME}`, `{PLACE}`, `{ANIMAL}`, `{THING}`, `{ACTION}` (the
+  verb in ED), `{A_THING}` and `{A_ANIMAL}` (with A or AN), `{NUMBER}` (picked
+  by the machine), `{STATION}` and `{DATE}` (DEC. 6). Keep a headline under
+  about 35 characters, so it prints letter-spaced across the page.
 
 ## Print your photo
 
@@ -1048,7 +1103,7 @@ scripts/          One-line installers (also served at teletype-station.vercel.ap
   telegram_form.py The typed telegram blank (heading box, date line, word count)
   telegrams.py    Telegrams at the station: typing them, delivery slips, holding web ones
   wordfilter.py   The profanity filter
-  programs/       About, news, weather, telegram, photo, games, name banner, name in Baudot
+  programs/       About, news, weather, telegram, photo, games, front page, name banner, name in Baudot
 tests/            python -m unittest
 ```
 

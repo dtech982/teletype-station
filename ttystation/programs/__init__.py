@@ -9,6 +9,7 @@ from .banner import BannerProgram
 from .base import Program
 from .baudotname import BaudotNameProgram
 from .hangman import HangmanProgram
+from .headline import HeadlineProgram
 from .news import NewsProgram
 from .numberguess import NumberGuessProgram
 from .photo import PhotoProgram
@@ -24,6 +25,7 @@ REGISTRY: dict[str, type[Program]] = {
     "telex": TelexProgram,
     "hangman": HangmanProgram,
     "guess": NumberGuessProgram,
+    "headline": HeadlineProgram,
     "banner": BannerProgram,
     "baudot": BaudotNameProgram,
     "photo": PhotoProgram,
