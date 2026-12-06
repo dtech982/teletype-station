@@ -26,6 +26,86 @@ class Clock:
         return self.now
 
 
+# ── Stations without a token: each with its own key ──────────────────────────
+
+class OwnKeyTests(unittest.TestCase):
+    """Any station may use the relay; none can touch another's codes."""
+
+    def setUp(self):
+        self.relay = Relay(MemoryStore())
+
+    def call(self, body, headers=None, ip="9.9.9.9", owner=OWNER, open_joins=True):
+        return handle(self.relay, TOKEN, "POST", "/api/station", headers or {},
+                      json.dumps(body).encode(), ip, owner, open_joins)
+
+    def join(self, ip="9.9.9.9", key=None, **kw):
+        key = key or f"key-{ip}-{len(self.relay.store._data)}-xxxxxxxxxxxxxxxx"
+        status, reply = self.call({"action": "join", "key": key}, ip=ip, **kw)
+        return status, reply.get("station"), key
+
+    def as_station(self, station, key):
+        return {"x-relay-station": station, "authorization": f"Bearer {key}"}
+
+    def test_a_station_signs_up_and_prints(self):
+        status, station, key = self.join()
+        self.assertEqual(status, 200)
+        me = self.as_station(station, key)
+        self.assertEqual(self.call({"action": "health"}, me)[0], 200)
+        self.assertEqual(self.call({"action": "register", "code": "K7HX"}, me)[0], 200)
+        self.relay.submit("1.1.1.1", "K7HX", "HELLO")  # a phone
+        self.assertEqual(self.call({"action": "poll", "code": "K7HX"}, me)[1]["lines"], ["HELLO"])
+        self.assertEqual(self.call({"action": "report", "code": "K7HX", "state": "done"}, me)[0], 200)
+        self.assertNotIn(key, json.dumps(self.relay.store._data))  # only its fingerprint is kept
+
+    def test_codes_belong_to_the_station_that_made_them(self):
+        _, a, key_a = self.join("1.1.1.1")
+        _, b, key_b = self.join("2.2.2.2")
+        self.call({"action": "register", "code": "K7HX"}, self.as_station(a, key_a))
+        self.relay.submit("3.3.3.3", "K7HX", "PRIVATE")
+        for other in (self.as_station(b, key_b), {"authorization": f"Bearer {TOKEN}"}):
+            self.assertEqual(self.call({"action": "poll", "code": "K7HX"}, other)[0], 404)
+            self.assertEqual(self.call({"action": "report", "code": "K7HX", "state": "done"}, other)[0], 404)
+        self.assertEqual(self.call({"action": "poll", "code": "K7HX"}, self.as_station(a, key_a))[1]["state"],
+                         "ready")  # untouched
+        # Nor may another station take a code that is in use.
+        self.assertEqual(self.call({"action": "register", "code": "K7HX"}, self.as_station(b, key_b))[0], 409)
+
+    def test_wrong_keys(self):
+        _, a, _ = self.join()
+        self.assertEqual(self.call({"action": "health"}, self.as_station(a, "wrong-key"))[0], 401)
+        self.assertEqual(self.call({"action": "health"}, self.as_station("nobody", "k"))[0], 401)
+        self.assertEqual(self.call({"action": "health"})[0], 401)
+        for _ in range(20):
+            self.call({"action": "health"}, self.as_station(a, "guess"), ip="6.6.6.6")
+        self.assertEqual(self.call({"action": "health"}, self.as_station(a, "guess"), ip="6.6.6.6")[0], 429)
+
+    def test_sign_up_rules(self):
+        self.assertEqual(self.call({"action": "join", "key": "short"})[0], 400)
+        self.assertEqual(self.join(open_joins=False)[0], 403)  # RELAY_OPEN=0
+        for _ in range(5):
+            self.assertEqual(self.join(ip="4.4.4.4")[0], 200)
+        self.assertEqual(self.join(ip="4.4.4.4")[0], 429)  # 5 a day from one address
+
+    def test_a_station_has_its_own_limits(self):
+        _, a, key = self.join()
+        me = self.as_station(a, key)
+        codes = [self.call({"action": "register", "code": f"C{n:03d}"}, me)[0] for n in range(121)]
+        self.assertEqual(codes[:120], [200] * 120)
+        self.assertEqual(codes[120], 429)
+        owner = {"authorization": f"Bearer {TOKEN}"}  # the owner's station is not held back
+        self.assertEqual(self.call({"action": "register", "code": "OWN1"}, owner)[0], 200)
+
+    def test_the_owner_turns_a_station_away(self):
+        _, a, key = self.join()
+        ban = {"action": "ban", "station": a}
+        self.assertEqual(self.call(ban, {"authorization": f"Bearer {TOKEN}"})[0], 401)  # relay token: no
+        self.assertEqual(self.call(ban, {"authorization": f"Bearer {OWNER}"}, owner=None)[0], 403)  # unset
+        self.assertEqual(self.call(ban, {"authorization": f"Bearer {OWNER}"})[0], 200)
+        status, reply = self.call({"action": "health"}, self.as_station(a, key))
+        self.assertEqual(status, 403)
+        self.assertIn("turned this station away", reply["error"])
+
+
 # ── Storage and limits ───────────────────────────────────────────────────────
 
 class StoreTests(unittest.TestCase):
@@ -261,6 +341,83 @@ class RelayClientTests(unittest.TestCase):
             board = RelayBoard(server.url, f" {TOKEN}\n")  # pasted with a space and line break
             self.assertTrue(board.healthy())
             self.assertEqual(board.problem, "")
+
+    def test_a_station_without_a_token_signs_up_by_itself(self):
+        with RelayServer() as server:
+            saved = []
+            board = RelayBoard(server.url, save_identity=lambda i, k: saved.append((i, k)))
+            self.assertTrue(board.healthy(), board.problem)
+            self.assertEqual(len(saved), 1)
+            station, key = saved[0]
+            code = board.issue(600)
+            server.post("/api/jobs", {"code": code, "text": "HELLO"})
+            self.assertEqual(board.wait(code), ("job", ["HELLO"]))
+            board.finish(code, "done")
+            # After a restart it is the same station: no new sign-up.
+            again = RelayBoard(server.url, station_id=station, station_key=key,
+                               save_identity=lambda i, k: saved.append((i, k)))
+            self.assertTrue(again.healthy())
+            self.assertEqual(len(saved), 1)
+            # A relay that has forgotten it (storage emptied): it signs up again, once.
+            server.server.RequestHandlerClass.relay.store.delete(f"tty:relay:station:{station}")
+            self.assertTrue(again.healthy())
+            self.assertEqual(len(saved), 2)
+            self.assertNotEqual(saved[1][0], station)
+
+    def test_doctor_checks_without_signing_up(self):
+        with RelayServer() as server:
+            board = RelayBoard(server.url, station_id="gone", station_key="x" * 30, may_sign_up=False)
+            self.assertFalse(board.healthy())
+            self.assertIn("401", board.problem)
+            self.assertEqual(server.server.RequestHandlerClass.relay.store.get("relay-join"), None)
+            fresh = RelayBoard(server.url, may_sign_up=False)
+            self.assertFalse(fresh.healthy())
+            self.assertIn("not signed up", fresh.problem)
+
+    def test_the_sign_up_is_kept(self):
+        import copy, tempfile, tomllib
+        from pathlib import Path
+        from ttystation.__main__ import _relay_identity, _relay_identity_saver
+        from ttystation.config import DEFAULTS
+        with tempfile.TemporaryDirectory() as folder:
+            folder = Path(folder)
+            config = copy.deepcopy(DEFAULTS)
+            config["station"]["cache_dir"] = str(folder / "cache")
+            path = folder / "config.toml"
+            path.write_text('[relay]\nurl = "https://example.org"\n')
+            config["runtime"] = {"config_path": path}
+            _relay_identity_saver(config)("abc123", "k" * 30)
+            self.assertEqual(tomllib.loads(path.read_text())["relay"]["station_id"], "abc123")
+            self.assertEqual(_relay_identity(config), ("abc123", "k" * 30))
+            # No settings file: kept in the cache folder, readable only by this user.
+            bare = copy.deepcopy(DEFAULTS)
+            bare["station"]["cache_dir"] = str(folder / "cache")
+            bare["runtime"] = {"config_path": None}
+            _relay_identity_saver(bare)("def456", "q" * 30)
+            fresh = copy.deepcopy(DEFAULTS)
+            fresh["station"]["cache_dir"] = str(folder / "cache")
+            self.assertEqual(_relay_identity(fresh), ("def456", "q" * 30))
+            self.assertEqual((folder / "cache" / "relay-station.json").stat().st_mode & 0o777, 0o600)
+
+    def test_the_owner_bans_from_the_computer(self):
+        import contextlib, io, tempfile
+        from pathlib import Path
+        from ttystation.__main__ import main
+        with RelayServer() as server, tempfile.TemporaryDirectory() as folder:
+            board = RelayBoard(server.url)
+            self.assertTrue(board.healthy())
+            path = Path(folder) / "config.toml"
+            path.write_text(f'[relay]\nurl = "{server.url}"\n')
+            run = lambda: main(["relay", "ban", board.station_id, "--config", str(path)])
+            with contextlib.redirect_stdout(io.StringIO()) as said:
+                with mock.patch("getpass.getpass", return_value=TOKEN):  # the relay token: no
+                    self.assertEqual(run(), 1)
+                with mock.patch("getpass.getpass", return_value=OWNER):
+                    self.assertEqual(run(), 0)
+            self.assertIn("is turned away", said.getvalue())
+            board.may_sign_up = False
+            self.assertFalse(board.healthy())
+            self.assertIn("does not accept this station", board.problem)
 
     def test_unreachable_is_unhealthy_fast(self):
         started = time.monotonic()

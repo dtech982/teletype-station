@@ -9,8 +9,9 @@ Some settings are deliberately not changed here:
 - station.operator_code: set on the computer only; never printed.
 - file locations (log_dir, cache_dir, calibration_file, directory_file): so
   the Teletype cannot be used to make the station write files elsewhere.
-- secret keys (relay.token, telex.key): never printed. The relay token holds
-  small letters, which a Teletype keyboard cannot type; it can be cleared.
+- secret keys (relay.token, relay.station_key, telex.key): never printed. The
+  relay token holds small letters, which a Teletype keyboard cannot type; it
+  can be cleared. The station key and id are made by the station itself.
 
 Machine settings (port, speed, codes) are tried before they are kept: see
 trial.py.
@@ -125,8 +126,13 @@ SPEC: dict[tuple[str, str], Spec] = {
     ("photo", "wifi_name"): Spec("text", length=32, live=True),
     ("relay", "enabled"): Spec("bool"),
     ("relay", "url"): Spec("url"),
-    ("relay", "token"): Spec("secret", why="NEVER PRINTED. IT HAS SMALL LETTERS, WHICH A TELETYPE "
-                                           "CANNOT TYPE: SET IT ON THE COMPUTER. IT CAN BE CLEARED HERE."),
+    ("relay", "token"): Spec("secret", why="NEVER PRINTED. FOR THE RELAY'S OWNER ONLY; WITHOUT IT THE "
+                                           "STATION USES ITS OWN KEY. IT HAS SMALL LETTERS, WHICH A "
+                                           "TELETYPE CANNOT TYPE: SET IT ON THE COMPUTER. IT CAN BE "
+                                           "CLEARED HERE."),
+    ("relay", "station_id"): Spec("fixed", why="MADE BY THE STATION WHEN IT SIGNS UP WITH THE RELAY."),
+    ("relay", "station_key"): Spec("secret", why="NEVER PRINTED. MADE BY THE STATION WHEN IT SIGNS UP "
+                                                 "WITH THE RELAY."),
     ("relay", "lan_fallback"): Spec("bool"),
     ("relay", "check_seconds"): secs(1, 30, live=False),
     ("relay", "poll_seconds"): Spec("float", 0.5, 30),
@@ -306,7 +312,7 @@ class AllSettings(Screens):
         if spec.kind == "secret":
             tty.paragraph(spec.why)
             if (section, key) == ("relay", "token") and value and \
-                    self.yes("CLEAR IT (PHONES THEN SEND PHOTOS OVER THE WI-FI ONLY)?"):
+                    self.yes("CLEAR IT (THE STATION THEN USES ITS OWN KEY WITH THE RELAY)?"):
                 self.apply(section, key, spec, "")
             return
         if spec.kind == "list":
@@ -909,7 +915,8 @@ class TeletypeCalibration(Calibration):
 # ── The log ──────────────────────────────────────────────────────────────────
 
 def secrets_in(config: dict) -> list[str]:
-    values = [config["relay"].get("token", ""), config["telex"].get("key", ""),
+    values = [config["relay"].get("token", ""), config["relay"].get("station_key", ""),
+              config["telex"].get("key", ""),
               str(config["station"].get("operator_code", ""))]
     return [v for v in values if v and len(v) >= 3]
 

@@ -4,7 +4,7 @@ time, in plain language.
 1. check     the software is complete
 2. safety    is the machine here? the safety checklist
 3. port      finds the interface's port by watching it appear when plugged in
-4. details   station name, town for the weather, Wi-Fi name, relay token
+4. details   station name, town for the weather, Wi-Fi name, relay owner's token
 5. save      writes config.toml, keeping its comments; the old one is kept as .bak
 6. calibrate the calibration steps (ttystation calibrate)
 7. test      a test line printed with the saved settings
@@ -250,8 +250,10 @@ class Setup:
                 return
             self.say("The relay token in the settings does not work: the relay rejects it.")
         for _ in range(3):
-            token = self._secret("[setup] Relay token, to print photos from any phone (paste it; it will\n"
-                                 "[setup] not show). Press Enter to skip: ").strip()
+            token = self._secret("[setup] Photos from any phone work without a token: the station signs up\n"
+                                 "[setup] with the relay by itself. Only the relay's owner has a token\n"
+                                 "[setup] (STATION_TOKEN on Vercel). Owner's token (paste it; it will not\n"
+                                 "[setup] show), or press Enter to skip: ").strip()
             if not token:
                 if existing:
                     self.say("Keeping the old token. Photos use the Wi-Fi page until it is fixed.")
@@ -274,7 +276,7 @@ class Setup:
             self.say(f"Could not check the token now ({problem}); saving it.\n"
                      "ttystation doctor checks it again later.")
             return
-        self.say("Skipping the token for now. Photos use the Wi-Fi page; run setup again to add it.")
+        self.say("Skipping the token. The station uses its own key with the relay instead.")
 
     def choose_place(self) -> None:
         w = self.config["weather"]

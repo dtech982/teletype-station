@@ -193,24 +193,36 @@ def check_internet(config: dict) -> list[Result]:
                     if "404" in str(exc) else "Check the internet connection.")
             out.append(Result(WARN, "Weather service does not answer", hint))
     relay = config["relay"]
-    if relay["enabled"] and relay["token"] and "photo" in config["station"]["programs"]:
+    if "photo" in config["station"]["programs"] and not relay["enabled"]:
+        out.append(Result(INFO, "Photo relay switched off: phones must be on the station's Wi-Fi",
+                          "Optional: set relay.enabled = true."))
+    elif "photo" in config["station"]["programs"] and not (relay["token"] or relay["station_id"]):
+        out.append(Result(INFO, "Photo relay: the station signs up with it by itself when it starts",
+                          "Nothing to do: no token is needed."))
+    elif "photo" in config["station"]["programs"]:
         from .relay_client import RelayBoard
-        board = RelayBoard(relay["url"], relay["token"], check_timeout=8)
+        board = RelayBoard(relay["url"], relay["token"], check_timeout=8,
+                           station_id=relay["station_id"], station_key=relay["station_key"],
+                           may_sign_up=False)
+        how = "accepts the token" if relay["token"] else "knows this station"
         if board.healthy():
-            out.append(Result(OK, f"Photo relay {relay['url']} answers and accepts the token"))
+            out.append(Result(OK, f"Photo relay {relay['url']} answers and {how}"))
         else:
-            if "token" in board.problem:
+            if "401" in board.problem and not relay["token"]:
+                fix = ("The relay no longer knows this station. Restarting the station signs it "
+                       "up again by itself.")
+            elif "token" in board.problem:
                 fix = ("Copy STATION_TOKEN from Vercel (Settings, Environment Variables) into "
-                       "relay.token in config.toml, then restart the station.")
-            elif "error" in board.problem:
-                fix = "Check the relay's storage and logs on Vercel, then redeploy."
+                       "relay.token in config.toml, or empty relay.token to use this station's "
+                       "own key; then restart the station.")
+            elif "does not accept" in board.problem:
+                fix = "The relay's owner has turned this station away, or stopped new sign-ups."
+            elif "error" in board.problem or "busy" in board.problem:
+                fix = "Try again later."
             else:
                 fix = "Check the internet connection, and that relay.url is right."
             out.append(Result(WARN, f"Photo relay not usable: {board.problem}",
                               fix + " Photos use the Wi-Fi page meanwhile."))
-    elif "photo" in config["station"]["programs"]:
-        out.append(Result(INFO, "No relay token: phones must be on the station's Wi-Fi to send photos",
-                          "Optional: set relay.token (see the README)."))
     return out + check_telex(config)
 
 

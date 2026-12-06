@@ -154,9 +154,11 @@ DEFAULTS: dict = {
         "wifi_name": "",        # printed with the Wi-Fi fallback address, e.g. "MUSEUM-GUEST"
     },
     "relay": {
-        "enabled": True,        # used only when token is set
+        "enabled": True,        # phones send photos through the hosted site
         "url": "https://teletype-station.vercel.app",
-        "token": "",            # same value as STATION_TOKEN on Vercel; keep it out of git
+        "token": "",            # the relay's owner only: STATION_TOKEN on Vercel; keep it out of git
+        "station_id": "",       # written by the station when it signs up with the relay by itself
+        "station_key": "",      # its secret key, likewise; keep it out of git
         "lan_fallback": True,   # with a relay, also serve the local page to the Wi-Fi
         "check_seconds": 3,     # slower than this counts as poor internet: use Wi-Fi
         "poll_seconds": 1.5,

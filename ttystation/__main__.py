@@ -23,6 +23,81 @@ def _setup_logging(config: dict) -> None:
     )
 
 
+RELAY_SIGN_UP_FILE = "relay-station.json"
+
+
+def _relay(args: argparse.Namespace) -> int:
+    """ttystation relay ban ID: the relay's owner turns a station away."""
+    import getpass
+    import json
+    import urllib.error
+    import urllib.request
+    from .config import default_config_path
+    path = Path(args.config) if args.config else default_config_path()
+    config, _ = load_config(str(path) if path.is_file() else None)
+    token = os.environ.get("EXCHANGE_OWNER_TOKEN") or \
+        getpass.getpass("Owner token (EXCHANGE_OWNER_TOKEN in Vercel; not shown): ")
+    if not token.strip():
+        print("Turning a station away needs the owner's token.")
+        return 1
+    request = urllib.request.Request(
+        config["relay"]["url"].rstrip("/") + "/api/station",
+        data=json.dumps({"action": "ban", "station": args.station}).encode(), method="POST",
+        headers={"Authorization": f"Bearer {token.strip()}", "Content-Type": "application/json",
+                 "User-Agent": "ttystation"})
+    try:
+        with urllib.request.urlopen(request, timeout=10):
+            pass
+    except urllib.error.HTTPError as exc:
+        try:
+            message = json.load(exc).get("error", "")
+        except Exception:
+            message = ""
+        print(f"Not done: {message or exc.code}")
+        return 1
+    except OSError as exc:
+        print(f"The relay could not be reached: {exc}")
+        return 1
+    print(f"Station {args.station} is turned away from the relay.")
+    return 0
+
+
+def _relay_identity(config: dict) -> tuple[str, str]:
+    """This station's relay sign-up: from config.toml, or for a station with
+    no settings file, from the cache folder."""
+    relay = config["relay"]
+    if relay["station_id"] and relay["station_key"]:
+        return relay["station_id"], relay["station_key"]
+    import json
+    try:
+        saved = json.loads((Path(config["station"]["cache_dir"]) / RELAY_SIGN_UP_FILE).read_text())
+        return str(saved["station_id"]), str(saved["station_key"])
+    except (OSError, ValueError, KeyError, TypeError):
+        return "", ""
+
+
+def _relay_identity_saver(config: dict):
+    """Keep this station's relay sign-up in config.toml (next to the telex key),
+    so it is the same station after a restart."""
+    def save(station_id: str, station_key: str) -> None:
+        config["relay"]["station_id"], config["relay"]["station_key"] = station_id, station_key
+        path = (config.get("runtime") or {}).get("config_path")
+        if path and Path(path).is_file():
+            from .tomledit import update_toml
+            path = Path(path)
+            path.write_text(update_toml(path.read_text(), {("relay", "station_id"): station_id,
+                                                           ("relay", "station_key"): station_key}))
+            return
+        import json
+        import os
+        cache = Path(config["station"]["cache_dir"])
+        cache.mkdir(parents=True, exist_ok=True)
+        file = cache / RELAY_SIGN_UP_FILE
+        file.write_text(json.dumps({"station_id": station_id, "station_key": station_key}))
+        os.chmod(file, 0o600)
+    return save
+
+
 def _start_web(config: dict, args: argparse.Namespace) -> dict:
     """Set up photo printing. Returns the services the photo program needs:
     "relay" (the hosted site, if configured) and "jobs"/"url" (this computer's
@@ -39,15 +114,16 @@ def _start_web(config: dict, args: argparse.Namespace) -> dict:
                     cr_fill=printer["cr_fill"])
     services: dict = {}
 
-    use_relay = relay_cfg["enabled"] and relay_cfg["url"] and relay_cfg["token"]
-    if relay_cfg["enabled"] and not relay_cfg["token"]:
-        print("[relay] relay.token is not set in config.toml; using the local page only", file=sys.stderr)
+    use_relay = bool(relay_cfg["enabled"] and relay_cfg["url"])
     if use_relay:
         from .relay_client import RelayBoard
+        station_id, station_key = _relay_identity(config)
         relay = RelayBoard(relay_cfg["url"], relay_cfg["token"], limits,
                            check_timeout=relay_cfg["check_seconds"],
                            poll_seconds=relay_cfg["poll_seconds"],
-                           offline_after=relay_cfg["offline_after"])
+                           offline_after=relay_cfg["offline_after"],
+                           station_id=station_id, station_key=station_key,
+                           save_identity=_relay_identity_saver(config))
         services["relay"] = relay
         state = ("reachable" if relay.healthy() else
                  f"NOT usable now: {relay.problem} (Wi-Fi fallback will be used)")
@@ -359,6 +435,11 @@ def _parser() -> argparse.ArgumentParser:
     telex.add_argument("--answerback", help="for join: up to 15 characters (the 4 figures go in front); default from the name")
     telex.add_argument("--config", help="path to config.toml")
 
+    relay = sub.add_parser("relay", help="the photo relay's owner: turn a station away")
+    relay.add_argument("action", choices=["ban"])
+    relay.add_argument("station", help="the station id, as the relay's log shows it")
+    relay.add_argument("--config", help="path to config.toml")
+
     update = sub.add_parser("update", help="install the latest version from GitHub")
     update.add_argument("--yes", action="store_true", help="do not ask before installing")
     return parser
@@ -399,6 +480,8 @@ def main(argv: list[str] | None = None) -> int:
         return _setup(args)
     if args.command == "update":
         return _update(args)
+    if args.command == "relay":
+        return _relay(args)
     if args.command == "telex":
         return _telex(args)
     if args.command == "service":

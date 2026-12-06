@@ -4,11 +4,20 @@ Runs as Vercel Functions (api/*.py), standard library only. Phones and the
 station never connect to each other; both talk to the relay, and the station
 only makes outgoing requests.
 
-    Phone (public)                         Station (needs the station token)
+    Phone (public)                         Station (its own key, or the owner's token)
     GET  /api/info                         POST /api/station  {"action": "health"}
     POST /api/jobs   {"code", "text"}      POST /api/station  {"action": "register", "code", "limits", "ttl"}
     GET  /api/jobs?code=K7HX               POST /api/station  {"action": "poll", "code"}
     POST /api/stop   {"code"}              POST /api/station  {"action": "report", "code", "state"}
+
+Any station can use the relay without being given a secret: the first time,
+it signs up with a key it made itself ({"action": "join", "key"}, no login)
+and gets a station id. After that it sends X-Relay-Station: <id> and
+Authorization: Bearer <its key>; the relay keeps only the key's SHA-256. A
+code belongs to the station that registered it: no other station can collect
+its picture or report on it. The relay's owner may instead send the
+STATION_TOKEN, and may turn a station away ({"action": "ban", "station"},
+with the EXCHANGE_OWNER_TOKEN). RELAY_OPEN=0 stops new sign-ups.
 
     Telex between stations (see exchange.py):   POST /api/telex
 
@@ -40,6 +49,12 @@ from .terminal import CHAR_TIME
 log = logging.getLogger(__name__)
 
 MAX_BODY = 64 * 1024
+OWNER = "owner"        # the station id of whoever sends the STATION_TOKEN
+STATION_DAYS = 400     # a station unused this long is forgotten (it signs up again by itself)
+RELAY_JOIN = (5, 86400)        # sign-ups per address a day
+RELAY_BAD_LOGIN = (20, 600)    # wrong station keys per address
+STATION_CODES = (120, 3600)    # codes a signed-up station registers an hour (2 a minute)
+STATION_REQUESTS = (6000, 3600)  # everything else a signed-up station asks, an hour
 GRACE = 600            # seconds a finished record stays, so the page can show the outcome
 MAX_TTL = 30 * 60      # longest wait a station may ask for
 FINAL = ("done", "stopped", "cancelled", "expired")
@@ -95,6 +110,14 @@ def store_from_env() -> Store | None:
 
 
 # ── Relay logic ──────────────────────────────────────────────────────────────
+
+def _note(message: str) -> None:
+    """A line for the relay's log: on Vercel, printed (the Functions log shows
+    it), so the owner can find a station's id to turn it away."""
+    log.info(message)
+    if os.environ.get("VERCEL"):
+        print(message, flush=True)
+
 
 def _code(value: object) -> str:
     if not isinstance(value, str):
@@ -192,23 +215,79 @@ class Relay:
         self.store.set(f"tty:stop:{code}", "1", record["expires"] + GRACE - self.clock())
         return {"status": "stopping" if state == "printing" else "cancelled"}
 
+    # Stations: who is asking
+
+    def join_station(self, ip: str, data: dict, open_joins: bool = True) -> dict:
+        """A station signs up with a key it made itself; it gets an id."""
+        import secrets
+        from .exchange import key_hash
+        if not open_joins:
+            raise JobError(403, "This relay is not taking new stations now.")
+        key = data.get("key")
+        if not isinstance(key, str) or not 20 <= len(key) <= 200:
+            raise JobError(400, "The station key is missing or too short.")
+        if self.limiter.hit("relay-join", ip, RELAY_JOIN):
+            raise JobError(429, "Too many new stations from this address today.")
+        for _ in range(10):
+            station = secrets.token_hex(6)
+            record = json.dumps({"key_hash": key_hash(key), "joined": self.clock()})
+            if self.store.set(f"tty:relay:station:{station}", record, STATION_DAYS * 86400, nx=True):
+                _note(f"relay: new station {station}")  # the owner bans by this id
+                return {"ok": True, "station": station}
+        raise JobError(503, "Please try again.")
+
+    def identify(self, headers: dict, ip: str, station_token: str | None) -> str:
+        """The station making a request: OWNER for the STATION_TOKEN, else its id."""
+        from .exchange import key_hash
+        supplied = headers.get("authorization", "").removeprefix("Bearer ").strip()
+        if station_token and supplied and hmac.compare_digest(supplied.encode(), station_token.encode()):
+            return OWNER
+        if self.limiter.over("relay-bad", ip, RELAY_BAD_LOGIN):
+            raise JobError(429, "Too many wrong station keys from this address. Please wait a while.")
+        station = str(headers.get("x-relay-station") or "")[:40]
+        if station and self.store.get(f"tty:relay:banned:{station}"):
+            raise JobError(403, "The relay's owner has turned this station away.")
+        raw = self.store.get(f"tty:relay:station:{station}") if station else None
+        if raw and supplied and hmac.compare_digest(json.loads(raw)["key_hash"], key_hash(supplied)):
+            return station
+        self.limiter.hit("relay-bad", ip, RELAY_BAD_LOGIN)
+        raise JobError(401, "Station not recognized: sign up again, or check relay.token.")
+
+    def ban(self, station: object) -> dict:
+        station = str(station or "")[:40]
+        if not station or station == OWNER:
+            raise JobError(400, "Which station?")
+        self.store.delete(f"tty:relay:station:{station}")
+        self.store.set(f"tty:relay:banned:{station}", "1", STATION_DAYS * 86400)
+        return {"ok": True, "banned": station}
+
     # Station side
 
-    def station(self, data: dict) -> dict:
+    def station(self, data: dict, who: str = OWNER) -> dict:
         action = data.get("action")
+        if who != OWNER and self.limiter.hit("relay-req", who, STATION_REQUESTS):
+            raise JobError(429, "Too many requests from this station. Please wait a while.")
         if action == "health":
             return {"ok": True, "time": self.clock()}
         code = _code(data.get("code"))
         if action == "register":
+            if who != OWNER:
+                if self.limiter.hit("relay-codes", who, STATION_CODES):
+                    raise JobError(429, "Too many codes from this station. Please wait a while.")
+                raw = self.store.get(f"tty:relay:station:{who}")
+                if raw:  # in use: keep it
+                    self.store.set(f"tty:relay:station:{who}", raw, STATION_DAYS * 86400)
             ttl = min(MAX_TTL, max(60, int(data.get("ttl", 600))))
             limits = asdict(Limits(**{k: v for k, v in (data.get("limits") or {}).items()
                                       if k in Limits.__dataclass_fields__}))
-            record = {"state": "waiting", "expires": self.clock() + ttl, "limits": limits, "lines": []}
+            record = {"state": "waiting", "expires": self.clock() + ttl, "limits": limits, "lines": [],
+                      "station": who}
             if not self.store.set(f"tty:code:{code}", json.dumps(record), ttl + GRACE, nx=True):
                 raise JobError(409, "Code in use; choose another.")
+            _note(f"relay: station {who} registered code {code}")
             return {"ok": True}
         record = self._load(code)
-        if record is None:
+        if record is None or record.get("station", OWNER) != who:  # another station's: not here
             raise JobError(404, "Code not recognized.")
         if action == "poll":
             state = self._state(code, record)
@@ -236,16 +315,18 @@ ROUTES = {"/api/info": "info", "/api/jobs": "jobs", "/api/stop": "stop", "/api/s
 
 
 def handle(relay: Relay | None, station_token: str | None, method: str, path: str,
-           headers: dict, body: bytes, ip: str, owner_token: str | None = None) -> tuple[int, dict]:
+           headers: dict, body: bytes, ip: str, owner_token: str | None = None,
+           open_joins: bool = True) -> tuple[int, dict]:
     """One request, independent of the HTTP server. Returns (status, JSON body).
     station_token lets stations use the photo relay; owner_token (a separate
     secret) is the only thing that removes another station from the telex
-    exchange, so sharing the relay never shares that."""
+    exchange or turns a station away from the relay. Other stations need
+    neither: each signs up with its own key. open_joins False: no new ones."""
     parts = urlsplit(path)
     route = ROUTES.get(parts.path.rstrip("/"))
     if route is None:
         return 404, {"error": "Not found."}
-    if relay is None or not station_token:
+    if relay is None:
         return 503, {"error": "The relay is not configured."}
     try:
         if len(body) > MAX_BODY:
@@ -271,10 +352,20 @@ def handle(relay: Relay | None, station_token: str | None, method: str, path: st
             from .exchange import Exchange
             return 200, Exchange(relay.store, relay.clock).handle(data, headers, ip, owner_token)
         if route == "station" and method == "POST":
-            supplied = headers.get("authorization", "").removeprefix("Bearer ").strip()
-            if not hmac.compare_digest(supplied.encode(), station_token.encode()):
-                return 401, {"error": "Station token rejected."}
-            return 200, relay.station(data)
+            action = data.get("action")
+            if action == "join":
+                return 200, relay.join_station(ip, data, open_joins)
+            if action == "ban":
+                if not owner_token:
+                    raise JobError(403, "Turning stations away is switched off at this relay.")
+                if relay.limiter.over("relay-bad", ip, RELAY_BAD_LOGIN):
+                    raise JobError(429, "Too many wrong keys from this address. Please wait a while.")
+                supplied = headers.get("authorization", "").removeprefix("Bearer ").strip()
+                if not hmac.compare_digest(supplied.encode(), owner_token.encode()):
+                    relay.limiter.hit("relay-bad", ip, RELAY_BAD_LOGIN)
+                    raise JobError(401, "Only the relay's owner can turn a station away.")
+                return 200, relay.ban(data.get("station"))
+            return 200, relay.station(data, relay.identify(headers, ip, station_token))
         return 405, {"error": "Method not allowed."}
     except JobError as exc:
         return exc.status, {"error": exc.message}
@@ -298,14 +389,16 @@ class RelayHandler(BaseHTTPRequestHandler):
     relay: Relay | None = None
     station_token: str | None = None
     owner_token: str | None = None
+    open_joins: bool = True
 
     def _respond(self, method: str) -> None:
-        relay, token, owner = self.relay, self.station_token, self.owner_token
+        relay, token, owner, open_joins = self.relay, self.station_token, self.owner_token, self.open_joins
         if relay is None:
             store = store_from_env()
             relay = Relay(store) if store else None
             token = os.environ.get("STATION_TOKEN")
             owner = os.environ.get("EXCHANGE_OWNER_TOKEN")
+            open_joins = os.environ.get("RELAY_OPEN", "1").strip().lower() not in ("0", "false", "no", "off")
         length = int(self.headers.get("content-length") or 0)
         if length > MAX_BODY:
             status, reply = 413, {"error": "Request too large."}
@@ -313,7 +406,7 @@ class RelayHandler(BaseHTTPRequestHandler):
             body = self.rfile.read(length) if length else b""
             headers = {k.lower(): v for k, v in self.headers.items()}
             ip = client_ip(headers, self.client_address[0] if self.client_address else "unknown")
-            status, reply = handle(relay, token, method, self.path, headers, body, ip, owner)
+            status, reply = handle(relay, token, method, self.path, headers, body, ip, owner, open_joins)
         data = json.dumps(reply).encode()
         self.send_response(status)
         self.send_header("Content-Type", "application/json")
@@ -334,7 +427,8 @@ class RelayHandler(BaseHTTPRequestHandler):
 
 # ── Local copy of the hosted site, for testing ───────────────────────────────
 
-def dev_server(port: int, token: str, host: str = "127.0.0.1", owner_token: str | None = None):
+def dev_server(port: int, token: str | None, host: str = "127.0.0.1", owner_token: str | None = None,
+               open_joins: bool = True):
     """The page plus the relay API with in-memory storage, like the Vercel
     deployment. Returns the server; call serve_forever() on it."""
     from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
@@ -366,6 +460,7 @@ def dev_server(port: int, token: str, host: str = "127.0.0.1", owner_token: str 
     DevHandler.relay = relay
     DevHandler.station_token = token
     DevHandler.owner_token = owner_token
+    DevHandler.open_joins = open_joins
     return ThreadingHTTPServer((host, port), DevHandler)
 
 
@@ -373,7 +468,8 @@ def main() -> None:
     import argparse
     parser = argparse.ArgumentParser(description="Local copy of the hosted page and relay, for testing.")
     parser.add_argument("--port", type=int, default=3000)
-    parser.add_argument("--token", required=True, help="station token the station must send")
+    parser.add_argument("--token", help="the owner's station token (other stations sign up "
+                                        "with their own keys)")
     parser.add_argument("--owner-token", help="lets the exchange's owner remove telex stations "
                                               "(default: no one can)")
     args = parser.parse_args()

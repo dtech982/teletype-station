@@ -3,6 +3,11 @@
 RelayBoard offers the same steps as the local JobBoard (issue, wait,
 start_printing, finish), so the photo program can use either. Every request
 goes out from the station; nothing on the internet connects in.
+
+A station needs no secret from anyone to use the relay. The relay's owner
+sets relay.token (the STATION_TOKEN); any other station signs up by itself the
+first time, with a key it makes, and keeps its id and key in [relay]
+station_id and station_key, as a telex station keeps its key.
 """
 
 from __future__ import annotations
@@ -47,13 +52,20 @@ def lan_address() -> str | None:
 
 
 class RelayBoard:
-    def __init__(self, url: str, token: str, limits: Limits | None = None,
+    def __init__(self, url: str, token: str = "", limits: Limits | None = None,
                  timeout: float = 5.0, check_timeout: float = 3.0,
                  poll_seconds: float = 1.5, offline_after: float = 15.0,
-                 clock: Callable[[], float] = time.monotonic, public_url: str | None = None):
+                 clock: Callable[[], float] = time.monotonic, public_url: str | None = None,
+                 station_id: str = "", station_key: str = "",
+                 save_identity: Callable[[str, str], None] | None = None, may_sign_up: bool = True):
         self.url = url.rstrip("/")
         self.public_url = public_url or self.url  # the address printed for visitors
         self.token = token.strip()  # a pasted token often brings a space or line break along
+        self.station_id = station_id.strip()
+        self.station_key = station_key.strip()
+        self.save_identity = save_identity  # called with (id, key) after signing up
+        self.may_sign_up = may_sign_up  # False: only check (ttystation doctor)
+        self._identity_lock = threading.Lock()
         self.problem = ""  # why the last health check failed, in plain words
         self.limits = limits or Limits()
         self.timeout = timeout
@@ -67,11 +79,10 @@ class RelayBoard:
 
     # HTTP
 
-    def _call(self, payload: dict, timeout: float | None = None) -> dict:
+    def _post(self, payload: dict, headers: dict, timeout: float | None) -> dict:
         request = urllib.request.Request(
             f"{self.url}/api/station", data=json.dumps(payload).encode(), method="POST",
-            headers={"Authorization": f"Bearer {self.token}", "Content-Type": "application/json",
-                     "User-Agent": "ttystation"})
+            headers={**headers, "Content-Type": "application/json", "User-Agent": "ttystation"})
         try:
             with urllib.request.urlopen(request, timeout=timeout or self.timeout) as response:
                 return json.load(response)
@@ -83,6 +94,46 @@ class RelayBoard:
             raise RelayError(f"relay answered {exc.code} {message}".strip(), exc.code) from None
         except (OSError, ValueError) as exc:  # no network, timeout, bad reply
             raise RelayError(f"relay unreachable: {exc}") from None
+
+    def _sign_up(self, timeout: float | None) -> None:
+        """Get a station id for a key made here. The key never leaves except
+        to this relay, which keeps only its fingerprint."""
+        import secrets
+        key = secrets.token_urlsafe(24)
+        reply = self._post({"action": "join", "key": key}, {}, timeout)
+        station = reply.get("station") if isinstance(reply, dict) else None
+        if not isinstance(station, str) or not station:
+            raise RelayError("the relay gave an unexpected answer")
+        self.station_id, self.station_key = station, key
+        log.info("signed up with the relay at %s as station %s", self.url, station)
+        if self.save_identity:
+            try:
+                self.save_identity(station, key)
+            except Exception as exc:  # it still works until the station restarts
+                log.warning("could not save the relay sign-up: %s", exc)
+
+    def _call(self, payload: dict, timeout: float | None = None) -> dict:
+        if self.token:
+            return self._post(payload, {"Authorization": f"Bearer {self.token}"}, timeout)
+        with self._identity_lock:
+            if not self.station_id:
+                if not self.may_sign_up:
+                    raise RelayError("this station has not signed up with the relay yet")
+                self._sign_up(timeout)
+        try:
+            return self._post(payload, self._keyed(), timeout)
+        except RelayError as exc:
+            if exc.status != 401 or not self.may_sign_up:
+                raise
+        # The relay has forgotten this station (a year unused, or its storage
+        # was emptied): sign up again, once.
+        with self._identity_lock:
+            log.warning("the relay no longer knows station %s; signing up again", self.station_id)
+            self._sign_up(timeout)
+        return self._post(payload, self._keyed(), timeout)
+
+    def _keyed(self) -> dict:
+        return {"X-Relay-Station": self.station_id, "Authorization": f"Bearer {self.station_key}"}
 
     def healthy(self) -> bool:
         """True if the relay answers, accepts the token, and answers quickly
@@ -97,9 +148,13 @@ class RelayBoard:
                 problems.append("" if ok else "the relay gave an unexpected answer")
             except RelayError as exc:
                 log.warning("relay check failed: %s", exc)
-                if exc.status == 401:
+                if exc.status == 401 and self.token:
                     problems.append("the relay rejected the token: relay.token does not match "
                                     "STATION_TOKEN on Vercel")
+                elif exc.status == 403:
+                    problems.append(f"the relay does not accept this station ({exc})")
+                elif exc.status == 429:
+                    problems.append(f"the relay is busy for this station ({exc})")
                 elif exc.status is not None:
                     problems.append(f"the relay answered with an error ({exc})")
                 else:

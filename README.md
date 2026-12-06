@@ -133,8 +133,9 @@ in `config.toml` can be read and changed from SETTINGS, with these exceptions:
   later at the Teletype.
 - **The operator code** is set on the computer only, so a person at the
   Teletype cannot change it. It is never printed. It shows as SET or NOT SET.
-- **The relay token** has lowercase letters, which a Teletype cannot type. It
-  can be cleared at the Teletype, but it must be set on the computer.
+- **The relay token** (the hosted site's owner only) has lowercase letters,
+  which a Teletype cannot type. It can be cleared at the Teletype, but it must
+  be set on the computer. Other stations need no token.
 - **File locations** (log, cache, calibration and directory files) are not
   moved from the Teletype.
 
@@ -162,7 +163,7 @@ What each entry does:
 - **MACHINE** picks the serial port, runs calibration on the paper, and runs
   the line tests. Measured values go to `calibration.toml`.
 - **LOG** prints the last 15 lines of the station log. The operator code,
-  telex key and relay token are replaced with (HIDDEN).
+  telex key, relay token and relay station key are replaced with (HIDDEN).
 - **RESTART** restarts the station, for example to use settings that need it.
 
 **Machine settings are tried first.** A wrong port, speed or code could leave
@@ -396,21 +397,54 @@ The relay is in `api/` (Vercel Functions, Python standard library) and
 Upstash Redis; records expire by themselves and the text is dropped once
 printed. Visitors get 10 wrong codes per 10 minutes.
 
+**Any station can use it, with nothing to set up.** The first time, a
+station signs up with the relay by itself. It makes its own secret key, and
+the relay gives it a station id. Both are saved in `config.toml` as
+`[relay] station_id` and `station_key`, like the telex key; a station with no
+settings file keeps them in its cache folder instead. Nobody hands out a
+token, and no station learns anything about another:
+
+- **A code belongs to the station that made it.** No other station can collect
+  its picture, report on it or take it over.
+- **The relay keeps only a fingerprint of each key.**
+- **Limits keep the free plan safe:** 5 sign-ups per address a day, 120 codes
+  per station an hour, and a cap on requests per station. Phones keep their
+  own limits.
+- **A station unused for 400 days is forgotten.** If it comes back, it signs
+  up again by itself.
+
+### Running the hosted site (its owner only)
+
 Setup, once:
 
 1. In Vercel: Storage, add **Upstash for Redis** (free plan) and connect it to
-   the project.
-2. Settings, Environment Variables: add `STATION_TOKEN` with a long random
-   value, e.g. from `python -c "import secrets; print(secrets.token_urlsafe(32))"`.
-3. Put the same value in `config.toml` as `[relay] token`. Redeploy.
+   the project. Redeploy.
+2. Optional, in Settings, Environment Variables:
+   - `STATION_TOKEN`: a long random value, e.g. from
+     `python -c "import secrets; print(secrets.token_urlsafe(32))"`. Put the
+     same value in your own station's `config.toml` as `[relay] token`. Your
+     station then skips the per-station limits. Never give it to anyone else.
+   - `EXCHANGE_OWNER_TOKEN`: a different long random value. It lets you
+     remove telex stations and turn photo stations away. Keep it in a password
+     manager, not in `config.toml`.
+   - `RELAY_OPEN` = `0` stops new stations from signing up. Stations that
+     already have an id keep working.
+
+**Turning a station away.** The Vercel Functions log shows each new
+station's id and every code it registers (`relay: station 3f9a1c0b7e2d
+registered code K7HX`). To stop one station:
+
+```
+ttystation relay ban 3f9a1c0b7e2d        # asks for EXCHANGE_OWNER_TOKEN, without showing it
+```
 
 The station shows `[relay] https://...: reachable` when it starts.
 
 To try the relay without Vercel:
 
 ```
-python -m ttystation.relay_server --port 3000 --token TEST
-# config.toml: [relay] url = "http://localhost:3000", token = "TEST"
+python -m ttystation.relay_server --port 3000 --owner-token OWNERTEST
+# config.toml: [relay] url = "http://localhost:3000"   (it signs up by itself)
 ```
 
 ## Telex: station to station
@@ -540,8 +574,9 @@ station can join again with a new number.
 
 **Removing another station** is for the exchange's owner only, to deal with
 abuse. It is done on the computer, never at a Teletype, and it uses its own
-secret, `EXCHANGE_OWNER_TOKEN`. That is not the relay token, so giving someone
-the relay token for photos never lets them remove stations:
+secret, `EXCHANGE_OWNER_TOKEN`. That is not the relay token, and other
+stations never need the relay token anyway, so nobody else can remove
+stations:
 
 ```
 ttystation telex remove 910 4271         # asks for EXCHANGE_OWNER_TOKEN, without showing it
@@ -578,8 +613,8 @@ Setup walks through everything in plain language, one step at a time:
 2. Shows the safety checklist.
 3. Finds the interface's port. You unplug it and plug it back in, and the port
    that appears is the one.
-4. Asks for the station name, the town for the weather, the Wi-Fi name and the
-   relay token (all optional).
+4. Asks for the station name, the town for the weather, the Wi-Fi name and,
+   for the hosted site's owner only, the relay token (all optional).
 5. Writes `config.toml`. Comments in an existing file are kept, and the
    previous version is saved as `config.toml.bak`.
 6. Runs calibration (below).
