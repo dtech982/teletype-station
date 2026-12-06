@@ -30,7 +30,7 @@ answerback = ""   # the reply to WRU (who are you), up to 20 characters; empty: 
 operator_code = "" # opens SETTINGS, and installing an update, at the Teletype (letters and figures).
                     # Set here or with `ttystation setup` only; with none, both stay locked.
 # Programs that are switched on. Remove a name to hide it.
-programs = ["about", "news", "weather", "telegram", "photo", "hangman", "guess", "headline", "banner", "baudot"]
+programs = ["about", "news", "weather", "telegram", "photo", "hangman", "guess", "tictactoe", "headline", "banner", "baudot"]
 # TELEX joins the menu by itself once the station is on the telex network ([telex] below).
 # Main menu, in order: a program name, or a submenu { key, title, programs }.
 # A short main menu prints faster. A submenu left with one program shows that
@@ -41,7 +41,7 @@ menu = [
   "telegram",
   "telex",
   { key = "P", title = "PRINT SOMETHING TO TAKE HOME", programs = ["photo", "banner", "baudot"] },
-  { key = "G", title = "GAMES", programs = ["hangman", "guess", "headline"] },
+  { key = "G", title = "GAMES", programs = ["hangman", "guess", "tictactoe", "headline"] },
 ]
 submenu_timeout = 120   # seconds a submenu waits for a choice before going back
 calibration_file = "calibration.toml"   # written by `ttystation calibrate`, loaded on top of this file
@@ -131,6 +131,12 @@ idle_timeout = 300      # seconds without an answer before the game ends
 [guess]
 low = 1
 high = 100
+idle_timeout = 300
+
+[tictactoe]
+skill = "fair"          # "easy", "fair" (makes a few mistakes) or "perfect" (never loses)
+certificate = true      # a certificate of victory to take home, when a visitor wins
+feed_lines = 6
 idle_timeout = 300
 
 [headline]

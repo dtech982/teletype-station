@@ -136,6 +136,10 @@ SPEC: dict[tuple[str, str], Spec] = {
     ("hangman", "words"): Spec("list", length=20, live=True),
     ("guess", "low"): Spec("int", -100000, 100000, live=True),
     ("guess", "high"): Spec("int", -100000, 100000, live=True),
+    ("tictactoe", "skill"): Spec("choice", choices=(("EASY", "easy"), ("FAIR: A FEW MISTAKES", "fair"),
+                                                    ("PERFECT: NEVER LOSES", "perfect")), live=True),
+    ("tictactoe", "certificate"): Spec("bool", live=True),
+    ("tictactoe", "feed_lines"): Spec("int", 0, 20, live=True),
     ("headline", "paper"): Spec("text", length=40, live=True),
     ("headline", "max_chars"): Spec("int", 4, 30, live=True),
     ("headline", "feed_lines"): Spec("int", 0, 20, live=True),
@@ -170,8 +174,8 @@ SPEC: dict[tuple[str, str], Spec] = {
     ("web", "port"): Spec("int", 1024, 65535),
     ("web", "public_url"): Spec("url"),
 }
-LIVE_SECTIONS = {"bell", "about", "telegram", "hangman", "guess", "headline", "banner", "baudot",
-                 "photo"}
+LIVE_SECTIONS = {"bell", "about", "telegram", "hangman", "guess", "tictactoe", "headline", "banner",
+                 "baudot", "photo"}
 # The [telex] settings with their own screens in TELEX SETTINGS.
 TELEX_SCREENS = {"enabled", "number", "answerback", "name", "place", "listed", "accept",
                  "approved", "block", "quiet_hours"}
@@ -289,8 +293,8 @@ class Screens:
 
 class AllSettings(Screens):
     SECTIONS = ("device", "printer", "station", "bell", "news", "idle", "telex", "weather", "about",
-                "telegram", "hangman", "guess", "headline", "banner", "baudot", "photo", "relay",
-                "web")
+                "telegram", "hangman", "guess", "tictactoe", "headline", "banner", "baudot", "photo",
+                "relay", "web")
 
     def run(self) -> None:
         tty = self.tty

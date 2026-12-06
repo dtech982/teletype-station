@@ -3,7 +3,9 @@
 from __future__ import annotations
 
 import copy
+import logging
 import os
+import re
 import tomllib
 from functools import partial
 from pathlib import Path
@@ -37,7 +39,7 @@ DEFAULTS: dict = {
         "operator_code": "",  # opens SETTINGS, and installing an update, at the Teletype; set it here only
         # Programs that are switched on. station.menu decides where they appear.
         "programs": ["about", "news", "weather", "telegram", "photo", "hangman", "guess",
-                     "headline", "banner", "baudot"],
+                     "tictactoe", "headline", "banner", "baudot"],
         # Main menu, in order: a program name, or a submenu {key, title, programs}.
         # Short menus print faster; a submenu of one program shows it directly.
         "menu": [
@@ -47,9 +49,11 @@ DEFAULTS: dict = {
             "telex",
             {"key": "P", "title": "PRINT SOMETHING TO TAKE HOME",
              "programs": ["photo", "banner", "baudot"]},
-            {"key": "G", "title": "GAMES", "programs": ["hangman", "guess", "headline"]},
+            {"key": "G", "title": "GAMES", "programs": ["hangman", "guess", "tictactoe",
+                                                       "headline"]},
         ],
         "submenu_timeout": 120, # seconds a submenu waits before going back
+        "programs_added": [],   # written by the station: programs updates have added to the menu
         "calibration_file": "calibration.toml",  # written by `ttystation calibrate`
         "log_dir": "logs",
         "cache_dir": "cache",   # saved copies of the news, for when the wire is down
@@ -150,6 +154,12 @@ DEFAULTS: dict = {
         "high": 100,
         "idle_timeout": 300,
     },
+    "tictactoe": {
+        "skill": "fair",        # "easy", "fair" (makes a few mistakes) or "perfect" (never loses)
+        "certificate": True,    # a certificate of victory to take home, when a visitor wins
+        "feed_lines": 6,
+        "idle_timeout": 300,
+    },
     "headline": {
         "paper": "",            # the newspaper's name; empty: THE <station name> GAZETTE
         "max_chars": 16,        # longest word a visitor may give
@@ -231,6 +241,75 @@ def _checked(raw: dict, path: Path, problems: list) -> dict:
 EXAMPLE = Path(__file__).resolve().parent / "config.example.toml"
 
 
+log = logging.getLogger(__name__)
+
+# Programs added in later versions, and the program whose submenu they join.
+# A station whose config.toml lists its own programs (as setup writes it) gets
+# each one once, in its list and that submenu; station.programs_added records
+# it, so a program the operator removes afterwards stays removed.
+NEW_PROGRAMS = (("tictactoe", "hangman"), ("headline", "hangman"))
+
+
+def _mentions(station: dict, name: str) -> bool:
+    if name in (station.get("programs") or []):
+        return True
+    for entry in station.get("menu") or []:
+        if entry == name or (isinstance(entry, dict) and name in (entry.get("programs") or [])):
+            return True
+    return False
+
+
+def _with_new_programs(raw: dict) -> list[str]:
+    """Add new programs to the user's own lists (in memory). The names added."""
+    station = raw.get("station")
+    if not isinstance(station, dict) or not isinstance(station.get("programs"), list):
+        return []  # the defaults apply, and have them
+    done = station.get("programs_added") if isinstance(station.get("programs_added"), list) else []
+    added = []
+    for name, beside in NEW_PROGRAMS:
+        if name in done or _mentions(station, name):
+            continue
+        station["programs"] = [*station["programs"], name]
+        for entry in station.get("menu") or []:
+            if isinstance(entry, dict) and isinstance(entry.get("programs"), list) \
+                    and beside in entry["programs"]:
+                entry["programs"] = [*entry["programs"], name]
+                break
+        added.append(name)
+    return added
+
+
+def _note_new_programs(path: Path, added: list[str]) -> None:
+    """Write the added programs into config.toml, on the lines that list
+    programs with their companion, keeping the file's layout and comments;
+    and record them in station.programs_added. Nothing is written if the
+    file is laid out some other way (they are still added each start)."""
+    import tomllib
+    from .tomledit import update_toml
+    try:
+        text = path.read_text()
+        before = tomllib.loads(text).get("station", {})
+        lines = text.splitlines()
+        for name in added:
+            beside = dict(NEW_PROGRAMS)[name]
+            for i, line in enumerate(lines):
+                match = re.search(r'(\bprograms\s*=\s*\[)([^\]#]*)(\])', line)
+                if match and f'"{beside}"' in match.group(2) and f'"{name}"' not in match.group(2):
+                    inside = match.group(2)
+                    kept = inside.rstrip()
+                    lines[i] = (line[:match.start(2)] + f'{kept}, "{name}"' + inside[len(kept):]
+                                + line[match.end(2):])
+        done = list(before.get("programs_added") or [])
+        text = update_toml("\n".join(lines) + "\n",
+                           {("station", "programs_added"): done + [n for n in added if n not in done]})
+        after = tomllib.loads(text)["station"]
+        if all(n in after.get("programs", []) for n in added):
+            path.write_text(text)
+            log.info("added to the menu by this version: %s", ", ".join(added))
+    except (OSError, ValueError) as exc:
+        log.warning("could not add new programs to %s: %s", path, exc)
+
+
 def station_home() -> Path:
     """Where an installed station keeps config.toml, logs and saved news."""
     return Path(os.environ.get("TTYSTATION_HOME") or Path.home() / "TeletypeStation")
@@ -254,6 +333,9 @@ def load_config(path: str | None = None, fallback: bool = True) -> tuple[dict, P
         if candidate and Path(candidate).is_file():
             found = Path(candidate)
             raw = _read_toml(found, f"Compare it with {EXAMPLE}. ttystation setup can start a fresh one.")
+            added = _with_new_programs(raw)
+            if added:
+                _note_new_programs(found, added)
             config = _merge(DEFAULTS, _checked(raw, found, problems))
             break
         if candidate == path and path:

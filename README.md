@@ -6,8 +6,8 @@ Baudot Teletype machines (Model 14, 15, 28 class, 60 WPM, 45.45 baud).
 A visitor picks an option on the Teletype keyboard and the machine prints the
 result: a short introduction to the machine, wire news, a weather report, a telegram they compose, their photo
 as character art, a game
-(hangman, the machine guessing a number they think of, or a newspaper front
-page made from five words they give), their name as a
+(hangman, the machine guessing a number they think of, tick-tack-toe, or a
+newspaper front page made from five words they give), their name as a
 block-letter banner to tear off and keep, or their name in Baudot code with an
 explanation of how the machine sends it. Everything
 runs in an on-screen simulator, so the software can be developed and
@@ -30,6 +30,7 @@ SELECTION: G
 GAMES
   H  HANGMAN
   G  THE MACHINE GUESSES YOUR NUMBER
+  O  TICK-TACK-TOE
   F  MAKE THE FRONT PAGE
 TYPE A LETTER, OR JUST CAR RET. FOR THE MAIN MENU.
 SELECTION:
@@ -37,6 +38,12 @@ SELECTION:
 
 Related programs share a submenu so the main menu prints quickly. The
 grouping is set by `station.menu` in the config.
+
+When an update brings a new program, a station whose `config.toml` lists its
+own `programs` and `menu` (as setup writes it) gets it once, at the next
+start: it is added to both lists, in the submenu it belongs to (new games in
+GAMES), and recorded in `station.programs_added`. Remove it from the lists
+afterwards and it stays removed.
 
 ## Install
 
@@ -365,6 +372,31 @@ where to tear the paper off:
 
 Both are under SETTINGS, ALL SETTINGS, PRINTER. Idle-mode wire stories,
 time checks and line tests have none: they run on, like a wire room's roll.
+
+## Tick-tack-toe
+
+Under GAMES. The visitor is X and the machine O, and they take turns going
+first. The squares are letters, so no one needs the FIGS key (figures 1 to 9
+work too). The board prints once a round, after both have moved:
+
+```
+YOU TAKE E. THE MACHINE TAKES B.
+
+  A : O : C
+ ---:---:---
+  D : X : F
+ ---:---:---
+  G : H : I
+YOUR SQUARE:
+```
+
+- `skill` in `[tictactoe]`: "easy" (many mistakes), "fair" (the default, a
+  few, so visitors can win) or "perfect" (never loses; a draw is the best
+  anyone can do). The machine never misses a win that is on the board.
+- Beat the machine and it asks a name, then prints a certificate of victory
+  between tear lines (`certificate = false` for none). The name goes through
+  the word filter.
+- A blank line gives up; walking away ends the game after `idle_timeout`.
 
 ## Make the front page
 
@@ -1103,7 +1135,8 @@ scripts/          One-line installers (also served at teletype-station.vercel.ap
   telegram_form.py The typed telegram blank (heading box, date line, word count)
   telegrams.py    Telegrams at the station: typing them, delivery slips, holding web ones
   wordfilter.py   The profanity filter
-  programs/       About, news, weather, telegram, photo, games, front page, name banner, name in Baudot
+  programs/       About, news, weather, telegram, photo, games (hangman, guess, tick-tack-toe,
+                  front page), name banner, name in Baudot
 tests/            python -m unittest
 ```
 
