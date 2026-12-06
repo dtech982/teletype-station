@@ -703,6 +703,19 @@ input[type='range'].art-control input,
   gap: 0.4rem;
 }
 .art-mode-row .art-btn { flex: 1; }
+
+.art-rotate-row {
+  display: flex;
+  gap: 0.4rem;
+  margin-top: 0.4rem;
+}
+
+.art-rotate-row .art-btn { flex: 1; }
+.art-rotate-arrow {
+  font-size: 1.8em;
+  line-height: 0;
+  vertical-align: -0.12em;
+}
 .art-btn--mode-active,
 .art-btn--size-active {
   background: var(--navy);

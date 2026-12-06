@@ -514,9 +514,27 @@ const NUMBER_FIELDS = {
 for (const [key, [lo, hi]] of Object.entries(NUMBER_FIELDS)) {
   $(key).addEventListener('change', e => gset(key, sanitizeNum(e.target.value, lo, hi, D[key])));
 }
-for (const key of ['imgScale', 'rotation', 'brightness', 'contrast']) {
+for (const key of ['imgScale', 'brightness', 'contrast']) {
   $(key).addEventListener('input', e => gset(key, Number(e.target.value)));
 }
+
+// Rotation: a slider 360 degrees wide moves several degrees per pixel, so
+// landing exactly on a quarter turn was hard. Near 0, ±90 and ±180 it snaps
+// there; the buttons turn a quarter at a time.
+const ROTATION_SNAP = 4;  // degrees
+function snapRotation(deg) {
+  const quarter = Math.round(deg / 90) * 90;
+  return Math.abs(deg - quarter) <= ROTATION_SNAP ? quarter : deg;
+}
+/** Keep an angle within -180..180 (a full turn either way is the same picture). */
+function wrapRotation(deg) {
+  const wrapped = ((deg + 180) % 360 + 360) % 360 - 180;
+  return wrapped === -180 && deg > 0 ? 180 : wrapped;
+}
+$('rotation').addEventListener('input', e => gset('rotation', snapRotation(Number(e.target.value))));
+$('rotate-left').addEventListener('click', () => gset('rotation', wrapRotation(snapRotation(st.rotation) - 90)));
+$('rotate-right').addEventListener('click', () => gset('rotation', wrapRotation(snapRotation(st.rotation) + 90)));
+$('rotate-reset').addEventListener('click', () => gset('rotation', 0));
 $('topSkipLines').addEventListener('input', e => set('topSkipLines', Number(e.target.value)));
 $('zoom').addEventListener('input', e => { st.zoom = Number(e.target.value); saveSession(); syncControls(); applyZoom(); });
 $('alphaThresh').addEventListener('change', e => gset('alphaThresh', e.target.checked));
