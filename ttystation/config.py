@@ -116,6 +116,8 @@ DEFAULTS: dict = {
         "wait_minutes": 10,     # how long a pairing code stays good
         "max_lines": 80,        # tallest picture accepted
         "max_minutes": 10,      # longest print accepted
+        "long_minutes": 30,     # LONGPHOTO at the menu: one code with this limit (at most 30)
+        "long_lines": 240,      # and pictures this tall
         "feed_lines": 6,
         "wifi_name": "",        # printed with the Wi-Fi fallback address, e.g. "MUSEUM-GUEST"
     },

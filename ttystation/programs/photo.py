@@ -15,7 +15,9 @@ from __future__ import annotations
 import logging
 import sys
 
-from ..jobs import print_codes
+from dataclasses import replace
+
+from ..jobs import MAX_PRINT_MINUTES, Limits, print_codes
 from ..relay_client import RelayError
 from ..terminal import CHAR_TIME, PrintStopped, Teletype
 from ..text import stamp
@@ -41,16 +43,26 @@ class PhotoProgram(Program):
     key = "P"
     title = "PRINT YOUR PHOTO"
 
-    def run(self, tty: Teletype) -> None:
+    def long_limits(self, limits: Limits) -> Limits:
+        """An operator's long print: longer and taller than a visitor's, but
+        never past the hard ceiling in jobs.MAX_PRINT_MINUTES."""
+        return replace(limits, max_seconds=self.settings["long_minutes"] * 60,
+                       max_lines=self.settings["long_lines"])
+
+    def run(self, tty: Teletype, long: bool = False) -> None:
+        """long: issue a code that allows a long print (LONGPHOTO at the menu)."""
         relay = self.services.get("relay")
         local = self.services.get("jobs")
         ttl = self.settings["wait_minutes"] * 60
+
+        def issue(board):
+            return board.issue(ttl, self.long_limits(board.limits) if long else None)
 
         board = code = None
         if relay is not None:
             if relay.healthy():
                 try:
-                    code = relay.issue(ttl)
+                    code = issue(relay)
                     board = relay
                 except RelayError as exc:
                     log.warning("relay registration failed: %s", exc)
@@ -61,8 +73,11 @@ class PhotoProgram(Program):
             if local is None:
                 tty.line("PHOTO PRINTING IS NOT AVAILABLE RIGHT NOW. SORRY.")
                 return
-            board, code = local, local.issue(ttl)
+            board, code = local, issue(local)
 
+        if long:
+            minutes = min(self.settings["long_minutes"], MAX_PRINT_MINUTES)
+            tty.line(f"LONG PRINT: THIS CODE ALLOWS UP TO {minutes:g} MINUTES.")
         self.announce(tty, board, code)
         outcome, lines = self.wait(tty, board, code)
 
@@ -73,7 +88,7 @@ class PhotoProgram(Program):
                 return
             tty.ring("attention")  # the visitor must switch to the Wi-Fi address
             tty.line("THE CONNECTION WAS LOST. USE THIS INSTEAD:")
-            board, code = local, local.issue(ttl)
+            board, code = local, issue(local)
             self.announce(tty, board, code)
             outcome, lines = self.wait(tty, board, code)
 

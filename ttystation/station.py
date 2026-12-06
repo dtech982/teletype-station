@@ -19,7 +19,7 @@ log = logging.getLogger(__name__)
 
 HINT = "TYPE A LETTER, THEN CAR RET."
 # Typed in full at the main menu; not shown on it.
-OPERATOR_COMMANDS = ("VERSION", "UPDATE", "DOCTOR")
+OPERATOR_COMMANDS = ("VERSION", "UPDATE", "DOCTOR", "LONGPHOTO")
 DOCTOR_LABELS = {"FAIL": "PROBLEM", "WARN": "WORTH A LOOK", "INFO": "NOTE"}
 DOT_SECONDS = 3  # while a slow check runs, a dot this often shows the machine is busy
 
@@ -115,8 +115,16 @@ class Station:
             self.tty.recover(None)
             return None
 
+    def operator_code_ok(self) -> bool:
+        """Ask for station.operator_code, if one is set. BREAK raises PrintStopped."""
+        code = str(self.config["station"].get("operator_code", "")).strip().upper()
+        if code and (self.tty.read_line("OPERATOR CODE: ", timeout=60) or "").upper() != code:
+            self.tty.line("NOT UNDERSTOOD.")
+            return False
+        return True
+
     def operator(self, command: str) -> bool:
-        """VERSION or UPDATE, typed at the main menu. Returns whether to
+        """An operator command typed at the main menu. Returns whether to
         print the menu again. A finished update raises RestartRequested."""
         tty = self.tty
         if command == "VERSION":
@@ -125,10 +133,10 @@ class Station:
         if command == "DOCTOR":
             self.doctor()
             return True
-        code = str(self.config["station"].get("operator_code", "")).strip().upper()
+        if command == "LONGPHOTO":
+            return self.long_photo()
         try:
-            if code and (tty.read_line("OPERATOR CODE: ", timeout=60) or "").upper() != code:
-                tty.line("NOT UNDERSTOOD.")
+            if not self.operator_code_ok():
                 return False
             tty.newline()
 
@@ -163,6 +171,23 @@ class Station:
             say("RESTARTING WITH THE NEW VERSION...")
             tty.ring("done")
             raise RestartRequested
+        return True
+
+    def long_photo(self) -> bool:
+        """LONGPHOTO: one photo code that allows a long print (photo.long_minutes,
+        at most 30), for an operator who wants a big picture."""
+        photo = next((p for p in self.programs if getattr(p, "name", "") == "photo"), None)
+        if photo is None:
+            self.tty.line("PHOTO PRINTING IS NOT SWITCHED ON AT THIS STATION.")
+            return False
+        try:
+            if not self.operator_code_ok():
+                return False
+        except PrintStopped:
+            self.tty.recover(None)
+            return True
+        self.tty.newline()
+        self.run_program(photo, long=True)
         return True
 
     def doctor(self) -> None:
@@ -227,13 +252,17 @@ class Station:
                 last = time.monotonic()
         return list(box)
 
-    def run_program(self, program: Program) -> None:
+    def run_program(self, program: Program, long: bool = False) -> None:
         """Run one menu program. A stop request, or Ctrl+C on the laptop, ends
         the program and returns to the menu; the station keeps running.
-        (Ctrl+C at the menu prompt itself still quits the station.)"""
+        (Ctrl+C at the menu prompt itself still quits the station.)
+        long: the photo program with an operator's long-print limits."""
         self.tty.stop.clear()  # a stale request must not stop the next program
         try:
-            program.run(self.tty)
+            if long:
+                program.run(self.tty, long=True)
+            else:
+                program.run(self.tty)
         except PrintStopped as stop:
             self.stopped(program, stop.reason)
         except KeyboardInterrupt:

@@ -80,9 +80,10 @@ The station:
 If the new version will not start, the station puts the old one back. While
 files are being replaced, BREAK is ignored, so an update is never left half done.
 
-UPDATE, VERSION and DOCTOR are operator commands: they are not on the menu.
-To keep visitors from updating, set an operator code, and UPDATE asks for it
-first (VERSION and DOCTOR only read, so they never ask):
+UPDATE, VERSION, DOCTOR and LONGPHOTO (see [Print your photo](#print-your-photo))
+are operator commands: they are not on the menu. To keep visitors out, set an
+operator code; UPDATE and LONGPHOTO then ask for it first (VERSION and DOCTOR
+only read, so they never ask):
 
 ```toml
 [station]
@@ -228,7 +229,21 @@ time), enter the code and press Send to Teletype. The photo is converted to
 characters in the browser; only that text reaches the station, and nothing is
 stored. The server refuses unknown or expired codes, art wider than the
 platen, more than 80 lines or 10 minutes of printing, and any character the
-machine cannot print.
+machine cannot print. Those limits are `photo.max_lines` and
+`photo.max_minutes`; once a code is entered, the page shows the sizes that code
+allows.
+
+**Long prints (operator).** For a bigger picture, the operator types LONGPHOTO
+at the main menu (with the operator code, if one is set). The Teletype prints
+`LONG PRINT: THIS CODE ALLOWS UP TO 30 MINUTES.` and a code as usual. That one
+code allows prints up to `photo.long_minutes` and `photo.long_lines` tall
+(30 minutes and 240 lines by default); the next visitor gets the normal limits
+again. On the phone, the page says the code allows a long print and offers the
+larger sizes. BREAK and the page's Stop button still stop it.
+
+**30 minutes is the most, always.** An antique machine printing much longer
+runs hot and wears, so no setting, override or relay accepts a print over 30
+minutes or over 400 lines.
 
 The page is a standalone version of the ARTyping generator
 (`ttystation/web/`, no build step). Its Typewriter mode still makes templates

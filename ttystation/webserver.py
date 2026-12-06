@@ -25,9 +25,8 @@ from fastapi import FastAPI, Request
 from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 
-from .jobs import CODE_ALPHABET, CODE_LENGTH, JobBoard, JobError
+from .jobs import JobBoard, JobError, page_info
 from .ratelimit import BAD_CODE, REQUEST, SEND, MemoryStore, RateLimiter
-from .terminal import CHAR_TIME
 
 log = logging.getLogger(__name__)
 
@@ -86,19 +85,12 @@ def create_app(board: JobBoard, limiter: RateLimiter | None = None) -> FastAPI:
         return FileResponse(str(WEB_DIR / "index.html"))
 
     @app.get("/api/info")
-    async def info() -> dict:
-        limits = board.limits
-        return {
-            "charset": "".join(sorted(limits.charset())),
-            "max_cols": limits.max_cols,
-            "max_lines": limits.max_lines,
-            "max_seconds": limits.max_seconds,
-            "variant": limits.variant,
-            "cr_fill": limits.cr_fill,
-            "chars_per_second": 1 / CHAR_TIME,
-            "code_alphabet": CODE_ALPHABET,
-            "code_length": CODE_LENGTH,
-        }
+    async def info(request: Request, code: str = "") -> dict:
+        """The station's limits; with ?code=, that code's own (a long print)."""
+        if not code:
+            return page_info(board.limits)
+        ip = visitor(request)
+        return page_info(checked(ip, lambda: board.limits_for(code)))
 
     @app.post("/api/jobs")
     async def submit(request: Request) -> dict:

@@ -42,6 +42,18 @@ export async function loadInfo() {
   return { ...DEFAULTS, online: false };
 }
 
+/**
+ * The limits for one code: the station registers them with the code (its own
+ * settings, or an operator's long print). Null if the code is not known.
+ */
+export async function loadCodeInfo(code) {
+  try {
+    const res = await fetch(`/api/info?code=${encodeURIComponent(code)}`);
+    if (res.ok) return { ...DEFAULTS, ...(await res.json()), online: true };
+  } catch (_) { /* offline: keep what we have */ }
+  return null;
+}
+
 /** The character as the machine would print it, or '' if it has none. */
 export function toTeletypeChar(ch, charset) {
   const up = (ch || '').toUpperCase();

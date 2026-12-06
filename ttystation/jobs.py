@@ -27,6 +27,11 @@ CODE_LENGTH = 4
 # How long finished tickets stay around so the page can show the outcome.
 KEEP_FINISHED = 600.0
 
+# Hard ceilings, whatever a station's settings or an operator's override ask
+# for: an antique machine printing much longer than this runs hot and wears.
+MAX_PRINT_MINUTES = 30
+MAX_LINES = 400
+
 
 class JobError(Exception):
     """A rejected job or request. status is the HTTP status to answer with."""
@@ -45,9 +50,28 @@ class Limits:
     variant: str = "us"
     cr_fill: int = 1
 
+    def __post_init__(self) -> None:
+        self.max_seconds = min(float(self.max_seconds), MAX_PRINT_MINUTES * 60.0)
+        self.max_lines = min(int(self.max_lines), MAX_LINES)
+
     def charset(self) -> frozenset[str]:
         """Characters a job may contain: everything printable except control codes."""
         return BaudotCodec(self.variant).charset - {"\a", "\r", "\n"}
+
+
+def page_info(limits: Limits) -> dict:
+    """What the web page needs to match the station: GET /api/info."""
+    return {
+        "charset": "".join(sorted(limits.charset())),
+        "max_cols": limits.max_cols,
+        "max_lines": limits.max_lines,
+        "max_seconds": limits.max_seconds,
+        "variant": limits.variant,
+        "cr_fill": limits.cr_fill,
+        "chars_per_second": 1 / CHAR_TIME,
+        "code_alphabet": CODE_ALPHABET,
+        "code_length": CODE_LENGTH,
+    }
 
 
 def generate_code(taken: set[str] | frozenset[str] = frozenset()) -> str:
@@ -98,6 +122,7 @@ class Ticket:
     expires: float
     state: str = "waiting"  # waiting, ready, printing, done, stopped, cancelled, expired
     lines: list[str] = field(default_factory=list)
+    limits: Limits | None = None  # this code's own limits (an operator's long print)
     finished_at: float = 0.0
     event: threading.Event = field(default_factory=threading.Event)
 
@@ -113,14 +138,20 @@ class JobBoard:
 
     # Station side -------------------------------------------------------
 
-    def issue(self, ttl: float) -> str:
-        """A new code, good for ttl seconds."""
+    def issue(self, ttl: float, limits: Limits | None = None) -> str:
+        """A new code, good for ttl seconds, with its own limits if given."""
         with self._lock:
             self._purge()
             active = {c for c, t in self._tickets.items()}
             code = generate_code(active)
-            self._tickets[code] = Ticket(code, self.clock() + ttl)
+            self._tickets[code] = Ticket(code, self.clock() + ttl, limits=limits)
             return code
+
+    def limits_for(self, code: object) -> Limits:
+        """The limits a code allows, for the page to show the right sizes."""
+        code = self._normalize(code)
+        with self._lock:
+            return self._live(code).limits or self.limits
 
     def wait(self, code: str, check: Callable[[], None] = lambda: None,
              poll: float = 0.5) -> tuple[str, list[str]]:
@@ -158,7 +189,8 @@ class JobBoard:
         """Accept a job for a waiting code. Returns the estimated print time in
         seconds. Raises JobError for a bad code or bad art."""
         code = self._normalize(code)
-        lines = validate_art(text, self.limits)
+        limits = self.limits_for(code)
+        lines = validate_art(text, limits)
         with self._lock:
             ticket = self._live(code)
             if ticket.state != "waiting":
@@ -166,7 +198,7 @@ class JobBoard:
             ticket.lines = lines
             ticket.state = "ready"
             ticket.event.set()
-        return print_codes(lines, self.limits.variant, self.limits.cr_fill) * CHAR_TIME
+        return print_codes(lines, limits.variant, limits.cr_fill) * CHAR_TIME
 
     def stop(self, code: object) -> str:
         """The visitor's stop button. Cancels a wait, or stops a printout.

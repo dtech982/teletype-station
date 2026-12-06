@@ -126,7 +126,9 @@ idle_timeout = 300
 [photo]
 wait_minutes = 10       # how long a pairing code stays good
 max_lines = 80          # tallest picture accepted
-max_minutes = 10        # longest print accepted
+max_minutes = 10        # longest print accepted (at most 30)
+long_minutes = 30       # LONGPHOTO at the menu: one code allowing this long (at most 30)
+long_lines = 240        # and this tall
 feed_lines = 6
 wifi_name = ""          # printed with the Wi-Fi fallback address, e.g. "MUSEUM-GUEST"
 

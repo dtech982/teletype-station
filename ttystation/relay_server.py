@@ -31,7 +31,7 @@ from pathlib import Path
 from typing import Callable
 from urllib.parse import parse_qs, urlsplit
 
-from .jobs import CODE_ALPHABET, CODE_LENGTH, JobError, Limits, print_codes, validate_art
+from .jobs import JobError, Limits, page_info, print_codes, validate_art
 from .ratelimit import BAD_CODE, REQUEST, SEND, MemoryStore, RateLimiter, Store
 from .terminal import CHAR_TIME
 
@@ -144,16 +144,15 @@ class Relay:
 
     # Phone side
 
-    def info(self) -> dict:
+    def info(self, ip: str = "", code: object = None) -> dict:
+        """Limits for the page: the defaults, or with a code, the limits the
+        station registered for it (its own settings, or a long print)."""
         limits = Limits()
-        return {
-            "charset": "".join(sorted(limits.charset())),
-            "max_cols": limits.max_cols, "max_lines": limits.max_lines,
-            "max_seconds": limits.max_seconds, "variant": limits.variant,
-            "cr_fill": limits.cr_fill, "chars_per_second": 1 / CHAR_TIME,
-            "code_alphabet": CODE_ALPHABET, "code_length": CODE_LENGTH,
-            "relay": True,
-        }
+        if code:
+            self._visitor(ip)
+            code = _code(code)
+            limits = Limits(**self._find(ip, code)["limits"])
+        return {**page_info(limits), "relay": True}
 
     def submit(self, ip: str, code: object, text: object) -> dict:
         self._visitor(ip)
@@ -255,7 +254,7 @@ def handle(relay: Relay | None, station_token: str | None, method: str, path: st
                 raise JobError(400, "Request body must be a JSON object.")
 
         if route == "info" and method == "GET":
-            return 200, relay.info()
+            return 200, relay.info(ip, parse_qs(parts.query).get("code", [""])[0])
         if route == "jobs" and method == "GET":
             return 200, relay.status(ip, parse_qs(parts.query).get("code", [""])[0])
         if route == "jobs" and method == "POST":

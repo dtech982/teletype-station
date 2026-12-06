@@ -24,6 +24,10 @@ RANGES = {
     "printer.cr_fill": (0, 10),
     "printer.sim_speed": (0, 1000),
     "web.port": (1, 65535),
+    "photo.max_minutes": (1, 30),   # 30: the hard ceiling, see jobs.MAX_PRINT_MINUTES
+    "photo.long_minutes": (1, 30),
+    "photo.max_lines": (1, 400),
+    "photo.long_lines": (1, 400),
     "weather.latitude": (-90, 90),
     "weather.longitude": (-180, 180),
 }

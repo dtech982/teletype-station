@@ -117,12 +117,13 @@ class RelayBoard:
 
     # Same steps as JobBoard
 
-    def issue(self, ttl: float) -> str:
+    def issue(self, ttl: float, limits: Limits | None = None) -> str:
+        """Register a new code with the relay, with its own limits if given."""
         for _ in range(5):
             code = generate_code()
             try:
                 self._call({"action": "register", "code": code, "ttl": int(ttl),
-                            "limits": asdict(self.limits)})
+                            "limits": asdict(limits or self.limits)})
                 self._ttl[code] = ttl
                 return code
             except RelayError as exc:

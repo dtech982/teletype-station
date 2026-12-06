@@ -852,10 +852,35 @@ function cleanCode(value) {
   return Array.from((value || '').toUpperCase()).filter(c => alphabet.includes(c))
     .join('').slice(0, info.code_length);
 }
+let baseInfo = null;     // the limits before a code was typed
+let codeInfoFor = '';    // the code whose limits are in use
+
+/** Once a whole code is typed, use the limits the station set for it. */
+async function useCodeLimits() {
+  const code = codeReady() ? codeInput.value : '';
+  if (code === codeInfoFor) return;
+  codeInfoFor = code;
+  if (!baseInfo) baseInfo = info;
+  const next = code ? await TT.loadCodeInfo(code) : null;
+  if (codeInfoFor !== code) return;  // typed on meanwhile
+  const chosen = next || baseInfo;
+  if (chosen === info) return;
+  const longer = next && next.max_seconds > baseInfo.max_seconds;
+  info = chosen;
+  if (isTT() && !TT.rampIsPrintable(st.mapping, charset())) {  // e.g. an ITA2 station
+    st.mapping = TT.RAMPS.classic.chars.slice();
+    st.ramp = 'classic';
+    syncControls();
+  }
+  rerender();
+  if (longer) sendStatus(`This code allows a long print: up to ${TT.formatDuration(info.max_seconds)}.`);
+}
+
 codeInput.addEventListener('input', () => {
   const clean = cleanCode(codeInput.value);
   if (clean !== codeInput.value) codeInput.value = clean;
   updateSendButtons();
+  useCodeLimits();
 });
 codeInput.addEventListener('keydown', e => { if (e.key === 'Enter') sendJob(); });
 
