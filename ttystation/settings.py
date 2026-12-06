@@ -14,13 +14,16 @@ from __future__ import annotations
 
 import logging
 import re
+from datetime import datetime
 from pathlib import Path
 
 from .exchange import (AREAS, MAX_ANSWERBACK, MAX_FIELD, clean_answerback, clean_text,
                        default_answerback, normal_number)
 from .programs.telex import print_directory
-from .telex import (Directory, Mailroom, TelexClient, TelexError, exchange_url, profile_settings,
-                    show_number)
+from .telex import (Directory, Mailroom, Received, TelexClient, TelexError, exchange_url,
+                    print_telex, profile_settings, show_number)
+from .terminal import PrintStopped
+from .text import stamp
 from .tomledit import update_toml
 
 log = logging.getLogger(__name__)
@@ -171,6 +174,13 @@ class TelexSettings:
             services["telex_directory"] = Directory.for_config(self.config)
         return services["telex_directory"]
 
+    @property
+    def received(self) -> Received:
+        services = self.station.services
+        if "telex_received" not in services:
+            services["telex_received"] = Received.for_config(self.config)
+        return services["telex_received"]
+
     def joined(self) -> bool:
         return bool(normal_number(self.t["number"]) and self.t["key"])
 
@@ -182,7 +192,7 @@ class TelexSettings:
         actions = {"J": self.join, "W": self.who_may_send, "P": lambda: self.edit_list("approved"),
                    "B": lambda: self.edit_list("block"), "E": self.listing, "Q": self.quiet_hours,
                    "A": self.identity, "D": self.edit_directory, "O": self.on_off, "S": self.status,
-                   "X": self.leave_network}
+                   "R": self.reprint, "X": self.leave_network}
         while True:
             tty.newline()
             if self.joined():
@@ -201,6 +211,9 @@ class TelexSettings:
             tty.line(f"  O  TELEX AT THIS STATION: {'ON' if t['enabled'] else 'OFF'}")
             if self.joined():
                 tty.line("  S  STATUS AT THE EXCHANGE")
+            copies = len(self.received.items())
+            if self.joined() or copies:
+                tty.line(f"  R  REPRINT RECEIVED TELEXES ({copies})")
             if self.joined():
                 tty.line("  X  LEAVE THE TELEX NETWORK")
             choice = (self.ask("CHOICE, OR CAR RET TO GO BACK: ") or "")[:1]
@@ -212,6 +225,74 @@ class TelexSettings:
                 tty.line("NOT UNDERSTOOD.")
                 continue
             action()
+
+    def reprint(self) -> None:
+        """Print again a telex received here: the operator's copies."""
+        tty = self.tty
+        while True:
+            copies = self.received.items()
+            keep, days = self.t["keep"], self.t["keep_days"]
+            tty.newline()
+            if keep:
+                tty.line(f"RECEIVED TELEXES KEPT HERE: {len(copies)} (THE LAST {keep}, UP TO {days} DAYS)")
+            else:
+                tty.line("NO COPIES OF RECEIVED TELEXES ARE KEPT (K CHANGES THAT).")
+            for n, item in enumerate(copies, 1):
+                when = stamp(datetime.fromtimestamp(item["printed_here"]))
+                tty.line(f"{n:>3}  {when}  {show_number(item['from'])}  "
+                         f"{item.get('from_answerback', '')}"[: tty.width].rstrip())
+            options = "NUMBER TO REPRINT, A FOR ALL, " if copies else ""
+            options += "K HOW MANY ARE KEPT, " + ("C CLEAR THEM, " if copies else "")
+            answer = (self.ask(f"{options}OR CAR RET: ") or "").replace(" ", "")
+            if not answer:
+                return
+            chosen = ([copies[int(answer) - 1]] if answer.isdigit() and 1 <= int(answer) <= len(copies)
+                      else list(reversed(copies)) if answer == "A" else [])  # all: oldest first
+            if chosen:
+                try:
+                    for item in chosen:
+                        self.print_copy(item)
+                except PrintStopped:  # BREAK stops the reprint, not SETTINGS
+                    tty.recover("--- REPRINT STOPPED ---")
+            elif answer == "K":
+                self.keeping()
+            elif answer == "C" and copies:
+                if (self.ask(f"CLEAR ALL {len(copies)} COPIES? THEY CANNOT BE PRINTED AGAIN. "
+                             "TYPE YES OR NO: ") or "").startswith("Y"):
+                    self.received.clear()
+                    tty.line("CLEARED.")
+                else:
+                    tty.line("NOTHING CHANGED.")
+            else:
+                tty.line("NOT UNDERSTOOD.")
+
+    def print_copy(self, item: dict) -> None:
+        tty = self.tty
+        tty.start_line()
+        tty.newline()
+        print_telex(tty, item, self.t["answerback"], copy_printed=item["printed_here"])
+
+    def keeping(self) -> None:
+        tty = self.tty
+        keep = (self.ask(f"HOW MANY TO KEEP, 0 TO 200 (0 KEEPS NONE), NOW {self.t['keep']}: ") or "").strip()
+        days = (self.ask(f"FOR HOW MANY DAYS, 1 TO 365, NOW {self.t['keep_days']}: ") or "").strip()
+        updates: dict = {}
+        if keep:
+            if not keep.isdigit() or not 0 <= int(keep) <= 200:
+                tty.line("THE NUMBER TO KEEP IS 0 TO 200. NOTHING CHANGED.")
+                return
+            updates[("telex", "keep")] = int(keep)
+        if days:
+            if not days.isdigit() or not 1 <= int(days) <= 365:
+                tty.line("THE DAYS ARE 1 TO 365. NOTHING CHANGED.")
+                return
+            updates[("telex", "keep_days")] = int(days)
+        if not updates:
+            tty.line("NOTHING CHANGED.")
+            return
+        self.menu.save(updates)
+        self.received.items()  # fewer kept: the extra copies go now
+        tty.line("SAVED.")
 
     def leave_network(self) -> None:
         """Take this station off the network, with its own key. Other stations
@@ -272,7 +353,7 @@ class TelexSettings:
         client = TelexClient.from_config(self.config) if on else None
         if client is not None:
             services["telex"] = client
-            station.mail = Mailroom(self.config, client, self.directory)
+            station.mail = Mailroom(self.config, client, self.directory, received=self.received)
             station.add_lookup(station.mail)
         station.set_program("telex", client is not None)
         own = self.config["station"]["answerback"]

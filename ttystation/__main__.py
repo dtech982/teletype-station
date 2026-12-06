@@ -281,6 +281,24 @@ def _telex(args: argparse.Namespace) -> int:
                   "Keep the key out of git and do not share it.\n"
                   "Restart the station: TELEX is now on its menu.")
             return 0
+        if args.action == "inbox":
+            from datetime import datetime
+            from .telex import Received, telex_header
+            from .text import stamp
+            copies = Received.for_config(config).items()
+            keep, days = t["keep"], t["keep_days"]
+            if not copies:
+                print("No copies of received telexes are kept here." if not keep else
+                      f"No received telexes kept here (the last {keep}, up to {days} days, are kept).")
+                return 0
+            print(f"Received telexes kept here: {len(copies)} (the last {keep}, up to {days} days), "
+                  "oldest first.\n")
+            for item in reversed(copies):
+                print("\n".join(telex_header(item, t["answerback"])))
+                print(f"Printed here {stamp(datetime.fromtimestamp(item['printed_here']))}\n")
+                print(item["text"])
+                print("\nNNNN\n")
+            return 0
         if args.action == "leave":
             client = TelexClient.from_config({**config, "telex": {**t, "enabled": True}})
             if client is None or found is None:
@@ -423,9 +441,9 @@ def _parser() -> argparse.ArgumentParser:
     sub.add_parser("ports", help="list serial ports on this computer")
 
     telex = sub.add_parser("telex", help="the telex network between stations: join, status, "
-                                          "enquiry, directory, note, leave")
-    telex.add_argument("action", choices=["join", "status", "enquiry", "directory", "note", "leave",
-                                           "remove"])
+                                          "enquiry, directory, note, inbox, leave")
+    telex.add_argument("action", choices=["join", "status", "enquiry", "directory", "note", "inbox",
+                                           "leave", "remove"])
     telex.add_argument("words", nargs="*", help="enquiry: name or place; note: number and note; "
                                                 "remove (the exchange's owner only, with "
                                                 "EXCHANGE_OWNER_TOKEN): another station's number")
@@ -525,13 +543,15 @@ def main(argv: list[str] | None = None) -> int:
             from .station import Station
             from .update import RestartRequested, restart
             services = _start_web(config, args)
-            from .telex import Directory, Mailroom, TelexClient
+            from .telex import Directory, Mailroom, Received, TelexClient
             telex = TelexClient.from_config(config)
             mail = None
+            services["telex_received"] = Received.for_config(config)
             if telex is not None:
                 services["telex"] = telex
                 services["telex_directory"] = Directory.for_config(config)
-                mail = Mailroom(config, telex, services["telex_directory"])
+                mail = Mailroom(config, telex, services["telex_directory"],
+                                received=services["telex_received"])
             # For DOCTOR typed at the menu: what the running station has set up.
             config["runtime"]["photo_url"] = services.get("url")
             programs = load_programs(config, services)

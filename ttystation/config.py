@@ -105,6 +105,9 @@ DEFAULTS: dict = {
         "block": [],              # numbers whose telexes are never printed
         "quiet_hours": "",        # e.g. "22:00-07:00": telexes wait until morning; "" prints any time
         "directory_file": "telex-directory.json",  # this station's own directory, next to config.toml
+        "keep": 20,               # copies of received telexes kept for reprinting (SETTINGS, T, R); 0: none
+        "keep_days": 30,          # and none older than this
+        "received_file": "telex-received.json",  # those copies, next to config.toml
         "url": "",                # the exchange; empty: the same site as relay.url
         "poll_seconds": 120,      # how often the exchange is checked for telexes
     },
@@ -245,9 +248,10 @@ def load_config(path: str | None = None, fallback: bool = True) -> tuple[dict, P
     telex = config["telex"]
     if telex["enabled"] and telex["number"] and "telex" not in config["station"]["programs"]:
         config["station"]["programs"] = [*config["station"]["programs"], "telex"]
-    directory = Path(config["telex"]["directory_file"])
-    if not directory.is_absolute():
-        config["telex"]["directory_file"] = str(base / directory)
+    for key in ("directory_file", "received_file"):
+        file = Path(config["telex"][key])
+        if not file.is_absolute():
+            config["telex"][key] = str(base / file)
     return config, found
 
 

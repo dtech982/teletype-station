@@ -15,3 +15,5 @@ cache/
 
 # A station's own telex directory (its contacts and notes)
 telex-directory.json
+# Copies of the telexes it received
+telex-received.json

@@ -145,7 +145,8 @@ What each entry does:
   joining the network, who may send, the approved and block lists (with BLOCK
   THE LAST SENDER), listing, quiet hours, the answerback, name and place,
   directory notes and removals, telex on or off, and the station's status at
-  the exchange. X leaves the network: this station's own number only (see
+  the exchange. R reprints received telexes. X leaves the network: this
+  station's own number only (see
   [Leaving the network](#leaving-the-network)).
 - **ALL SETTINGS** goes through `config.toml` section by section. Each setting
   prints its explanation from `config.example.toml`. A new value is checked
@@ -534,6 +535,23 @@ TELEX 0007 TO 710 1672 ... PRINTED THERE ...`. BREAK (or CAR RET) stops a
 telex like any printout; it prints again later. The exchange keeps a telex for
 up to 7 days while the station is off.
 
+**A telex never interrupts.** One that arrives while the machine is printing
+something else, or while a visitor is in a program or typing at the menu,
+waits. It prints once the machine is back at the main menu with nobody
+typing, within about 10 seconds. During quiet hours it waits until they end.
+
+**Reprinting.** Once printed, a telex is deleted from the exchange. The
+station keeps its own copy of the last 20 telexes it received, for up to 30
+days (`telex.keep` and `telex.keep_days`; `keep = 0` keeps none). The copies
+are in `telex-received.json` next to `config.toml`, readable only by the
+computer's user. They are for the operator, behind the operator code:
+
+- **SETTINGS, T, R** lists them by time and sender. Type a number to print one
+  again, A for all (oldest first), K to change how many are kept, or C to clear
+  them. A reprint says `COPY. FIRST PRINTED HERE ...` under its heading. BREAK
+  stops a reprint and goes back to the list.
+- **`ttystation telex inbox`** shows them on the computer's screen.
+
 **Who may send to this station** is up to each station, in SETTINGS at the
 Teletype (see [Settings at the Teletype](#settings-at-the-teletype)) or in
 `[telex]` in `config.toml`:
@@ -560,6 +578,7 @@ ttystation telex status                  # this station's number and settings, a
 ttystation telex enquiry SEATTLE         # directory enquiry
 ttystation telex directory               # this station's own directory
 ttystation telex note 910 4271 AUNT RUTH # a note in it
+ttystation telex inbox                   # copies of the telexes received here
 ttystation telex leave                   # take this station off the network
 ```
 

@@ -15,7 +15,7 @@ from ttystation.exchange import Exchange, clean_message, default_answerback, nor
 from ttystation.jobs import JobError
 from ttystation.programs.telex import TelexProgram, directory_line
 from ttystation.ratelimit import MemoryStore
-from ttystation.telex import Directory, Mailroom, TelexClient, TelexError, show_number
+from ttystation.telex import Directory, Mailroom, Received, TelexClient, TelexError, show_number
 from ttystation.terminal import Teletype
 
 from .test_core import FakeLink, KeyboardLink
@@ -297,6 +297,58 @@ def telex(number, sender="9104271", text="COME TO THE SHOW SATURDAY.\nANN"):
     return {"type": "message", "number": number, "from": sender, "from_answerback": "4271 MUSEUM SEA",
             "to": "7101234", "to_answerback": "1234 WORKSHOP BOS", "text": text,
             "sent": datetime(2026, 12, 5, 9, 15).timestamp()}
+
+
+class ReceivedTests(unittest.TestCase):
+    """Copies of printed telexes, for the operator to print again."""
+
+    def make(self, items=(), **settings):
+        self.folder = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        self.config = copy.deepcopy(DEFAULTS)
+        self.config["telex"].update(settings)
+        self.config["station"]["cache_dir"] = str(self.folder)
+        self.now = [datetime(2026, 12, 5, 14, 30).timestamp()]
+        self.received = Received(self.folder / "received.json", self.config, clock=lambda: self.now[0])
+        self.link = FakeLink()
+        self.tty = Teletype(self.link, partial(BaudotCodec))
+        mail = Mailroom(self.config, FakeClient(items), Directory(self.folder / "dir.json"),
+                        received=self.received)
+        mail.fetch()
+        mail.run(self.tty, 0)
+        return mail
+
+    def test_printed_telexes_are_kept_receipts_and_blocked_ones_not(self):
+        receipt = {"type": "receipt", "number": 3, "to": "9104271", "about": 12, "printed": 1.0}
+        self.make([telex(1), telex(2, sender="3105555"), receipt], block=["310 5555"])
+        copies = self.received.items()
+        self.assertEqual([c["number"] for c in copies], [1])
+        self.assertEqual(copies[0]["text"], "COME TO THE SHOW SATURDAY.\nANN")
+        path = self.folder / "received.json"
+        self.assertEqual(path.stat().st_mode & 0o777, 0o600)  # this user's eyes only
+        again = Received(path, self.config, clock=lambda: self.now[0])  # after a restart
+        self.assertEqual([c["number"] for c in again.items()], [1])
+
+    def test_only_the_last_ones_and_only_so_long(self):
+        self.make([telex(n) for n in range(1, 6)], keep=3, keep_days=2)
+        self.assertEqual([c["number"] for c in self.received.items()], [5, 4, 3])
+        self.now[0] += 3 * 86400
+        self.assertEqual(self.received.items(), [])
+        self.assertFalse((self.folder / "received.json").exists())
+
+    def test_keep_none(self):
+        self.make([telex(1)], keep=0)
+        self.assertEqual(self.received.items(), [])
+        self.assertFalse((self.folder / "received.json").exists())
+
+    def test_a_damaged_file_is_not_trusted(self):
+        path = Path(self.enterContext(tempfile.TemporaryDirectory())) / "received.json"
+        good = {**telex(4), "printed_here": datetime(2026, 12, 5).timestamp()}
+        path.write_text(json.dumps([good, {**good, "text": "\a\a\a"}, {"type": "message"}, "junk",
+                                    {**telex(5), "text": "RING\aBELL", "printed_here": good["printed_here"]}]))
+        config = copy.deepcopy(DEFAULTS)
+        kept = Received(path, config, clock=lambda: datetime(2026, 12, 6).timestamp()).items()
+        self.assertEqual([c["number"] for c in kept], [5, 4])
+        self.assertNotIn("\a", json.dumps(kept))
 
 
 class MailroomTests(unittest.TestCase):

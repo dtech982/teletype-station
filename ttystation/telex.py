@@ -255,6 +255,105 @@ def telex_header(item: dict, mine: str) -> list[str]:
             f"TO   {show_number(item['to'])}  {item.get('to_answerback') or mine}".rstrip()]
 
 
+def print_telex(tty: Teletype, item: dict, mine: str, copy_printed: float | None = None) -> None:
+    """A telex as the receiving machine prints it. copy_printed: this is a
+    reprint of one first printed then."""
+    for line in telex_header(item, mine):
+        tty.line(line)
+    if copy_printed:
+        tty.line(f"COPY. FIRST PRINTED HERE {stamp(datetime.fromtimestamp(copy_printed))}")
+    tty.newline()
+    for line in item["text"].split("\n"):
+        if line:
+            tty.paragraph(line)
+        else:
+            tty.newline()
+    tty.newline()
+    tty.line("NNNN")
+
+
+class Received:
+    """Copies of the telexes this station has printed, so the operator can
+    print one again: the last telex.keep of them, none older than
+    telex.keep_days (both read afresh, so a change applies at once). Kept
+    only on this computer, readable by its user alone. keep = 0: no copies."""
+
+    def __init__(self, path: Path, config: dict, clock: Callable[[], float] = time.time):
+        self.path = path
+        self.config = config
+        self.clock = clock
+        self._lock = threading.Lock()
+        try:
+            data = json.loads(path.read_text())
+        except (OSError, ValueError):
+            data = []
+        self.copies: list[dict] = []
+        for entry in data if isinstance(data, list) else []:
+            item = checked_item(entry) if isinstance(entry, dict) else None
+            printed = entry.get("printed_here") if isinstance(entry, dict) else None
+            if item and item["type"] == "message" and isinstance(printed, (int, float)) \
+                    and not isinstance(printed, bool):
+                self.copies.append({**item, "printed_here": float(printed)})
+        self._prune()
+
+    @classmethod
+    def for_config(cls, config: dict) -> Received:
+        return cls(Path(config["telex"]["received_file"]), config)
+
+    def _limits(self) -> tuple[int, float]:
+        t = self.config["telex"]
+        keep = max(0, min(200, int(t.get("keep", 20))))
+        days = max(1, min(365, int(t.get("keep_days", 30))))
+        return keep, days * 86400.0
+
+    def _prune(self) -> bool:
+        keep, age = self._limits()
+        oldest = self.clock() - age
+        kept = [c for c in self.copies if c["printed_here"] >= oldest]
+        kept = kept[-keep:] if keep else []
+        changed = len(kept) != len(self.copies)
+        self.copies = kept
+        return changed
+
+    def _save(self) -> None:
+        import os
+        try:
+            self.path.parent.mkdir(parents=True, exist_ok=True)
+            if not self.copies:
+                self.path.unlink(missing_ok=True)
+                return
+            temporary = self.path.with_name(self.path.name + ".new")
+            temporary.write_text(json.dumps(self.copies, indent=1))
+            os.chmod(temporary, 0o600)
+            os.replace(temporary, self.path)
+        except OSError as exc:
+            log.warning("could not save the copies of received telexes: %s", exc)
+
+    def add(self, item: dict) -> None:
+        """A telex has just printed here."""
+        with self._lock:
+            if self._limits()[0] == 0:
+                if self.copies:
+                    self.copies = []
+                    self._save()
+                return
+            self.copies.append({**item, "printed_here": self.clock()})
+            self._prune()
+            self._save()
+
+    def items(self) -> list[dict]:
+        """The copies kept, newest first."""
+        with self._lock:
+            if self._prune():
+                self._save()
+            return list(reversed(self.copies))
+
+    def clear(self) -> None:
+        with self._lock:
+            self.copies = []
+            self._save()
+
+
 PAGE = 50  # at most this many items are taken from one answer
 
 
@@ -263,10 +362,12 @@ class Mailroom:
     prints them (see run) when the machine is free."""
 
     def __init__(self, config: dict, client: TelexClient, directory: Directory | None = None,
-                 state_file: Path | None = None, now: Callable[[], datetime] = datetime.now):
+                 state_file: Path | None = None, now: Callable[[], datetime] = datetime.now,
+                 received: Received | None = None):
         self.config = config
         self.client = client
         self.directory = directory
+        self.received = received  # copies kept for reprinting
         self.every = config["telex"]["poll_seconds"]
         self.reload()
         self.state_file = state_file or Path(config["station"]["cache_dir"]) / "telex-state.json"
@@ -406,6 +507,8 @@ class Mailroom:
                 raise
             self._acknowledge(item, receipt=True)
             if item.get("type") == "message":
+                if self.received is not None:
+                    self.received.add(item)
                 self.last_sender = (item["from"], item.get("from_answerback", ""))
                 if self.directory is not None:
                     self.directory.met(item["from"], item.get("from_answerback", ""))
@@ -416,16 +519,7 @@ class Mailroom:
 
     def print_telex(self, tty: Teletype, item: dict) -> None:
         tty.ring("received")
-        for line in telex_header(item, self.client.answerback):
-            tty.line(line)
-        tty.newline()
-        for line in item["text"].split("\n"):
-            if line:
-                tty.paragraph(line)
-            else:
-                tty.newline()
-        tty.newline()
-        tty.line("NNNN")
+        print_telex(tty, item, self.client.answerback)
 
     def print_receipt(self, tty: Teletype, item: dict) -> None:
         printed = datetime.fromtimestamp(item["printed"]) if item.get("printed") else self.now()
@@ -444,5 +538,5 @@ class Mailroom:
                 self._save_after()
 
 
-__all__ = ["AREAS", "SIGNALS", "Directory", "Mailroom", "TelexClient", "TelexError",
+__all__ = ["AREAS", "SIGNALS", "Directory", "Mailroom", "Received", "TelexClient", "TelexError",
            "default_answerback", "exchange_url", "profile_settings", "show_number"]

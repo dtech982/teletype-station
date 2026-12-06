@@ -162,6 +162,9 @@ approved = []           # numbers always accepted, e.g. ["910 4271"]
 block = []              # numbers whose telexes are never printed (the sender is not told)
 quiet_hours = ""        # e.g. "22:00-07:00": telexes wait until morning; "" prints any time
 directory_file = "telex-directory.json"  # this station's own directory, next to config.toml
+keep = 20               # copies of received telexes kept to print again (SETTINGS, T, R); 0 keeps none
+keep_days = 30          # and none kept longer than this
+received_file = "telex-received.json"    # those copies, next to config.toml; readable by this user only
 url = ""                # the exchange; empty: the same site as relay.url
 poll_seconds = 120      # how often the exchange is checked for telexes
 

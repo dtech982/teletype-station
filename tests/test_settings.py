@@ -174,6 +174,67 @@ class SettingsTests(unittest.TestCase):
         self.assertEqual(code, 1)
         self.assertIn("--name is too long: at most 40 characters", said.getvalue())
 
+    def with_copies(self, typed, n=2):
+        from datetime import datetime
+        from ttystation.telex import Received
+        station = self.make(typed)
+        received = Received.for_config(self.config)
+        for number in range(1, n + 1):
+            received.add({"type": "message", "number": number, "from": "9104271", "to": "7101234",
+                          "from_answerback": "4271 MUSEUM SEA", "to_answerback": "1234 WORKSHOP BOS",
+                          "text": f"TELEX NUMBER {number}", "sent": datetime(2026, 12, 5, 9).timestamp()})
+        self.services["telex_received"] = received
+        return station, received
+
+    def test_reprint_one_or_all(self):
+        station, _ = self.with_copies(["TTY1", "T", "R", "2", "A", "", "", ""])
+        station.operator("SETTINGS")
+        out = self.out()
+        self.assertIn("  R  REPRINT RECEIVED TELEXES (2)", out)
+        self.assertIn("RECEIVED TELEXES KEPT HERE: 2 (THE LAST 20, UP TO 30 DAYS)", out)
+        self.assertIn("  1  ", out)
+        self.assertEqual(out.count("COPY. FIRST PRINTED HERE"), 3)  # one, then both
+        first = out.index("TELEX NUMBER 1")  # item 2 is the older one: telex 1
+        self.assertLess(out.index("TELEX NUMBER 1", first + 1), out.index("TELEX NUMBER 2"))  # all: oldest first
+        self.assertIn("ZCZC 0001", out)
+        self.assertIn("NNNN", out)
+
+    def test_clear_and_keep_fewer(self):
+        station, received = self.with_copies(["TTY1", "T", "R", "K", "1", "", "C", "YES", "", "", ""], n=3)
+        station.operator("SETTINGS")
+        out = self.out()
+        self.assertEqual(self.saved()["telex"]["keep"], 1)
+        self.assertIn("RECEIVED TELEXES KEPT HERE: 1 (THE LAST 1, UP TO 30 DAYS)", out)
+        self.assertIn("CLEARED.", out)
+        self.assertEqual(received.items(), [])
+
+    def test_break_stops_only_the_reprint(self):
+        from ttystation.terminal import PrintStopped
+        station, _ = self.with_copies(["TTY1", "T", "R", "1", "", "", ""])
+        original = self.tty.paragraph
+        calls = []
+
+        def stop_once(*a, **kw):
+            if not calls:
+                calls.append(1)
+                raise PrintStopped("break")
+            return original(*a, **kw)
+        self.tty.paragraph = stop_once
+        station.operator("SETTINGS")
+        out = self.out()
+        self.assertIn("REPRINT STOPPED", out)
+        self.assertIn("LEFT SETTINGS.", out)  # and SETTINGS carried on to the end
+
+    def test_inbox_on_the_computer(self):
+        import contextlib, io
+        from ttystation.__main__ import main
+        self.with_copies([], n=2)
+        with contextlib.redirect_stdout(io.StringIO()) as said:
+            self.assertEqual(main(["telex", "inbox", "--config", str(self.path)]), 0)
+        said = said.getvalue()
+        self.assertIn("Received telexes kept here: 2", said)
+        self.assertLess(said.index("TELEX NUMBER 1"), said.index("TELEX NUMBER 2"))
+
     def test_directory_notes_are_in_settings(self):
         station = self.make(["TTY1", "T", "D", "N", "910 4271", "AUNT RUTH", "", ""])
         self.services["telex_directory"].met("9104271", "4271 MUSEUM SEA")
