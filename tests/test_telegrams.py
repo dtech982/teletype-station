@@ -613,3 +613,48 @@ class ShareProgramTests(unittest.TestCase):
         out = self.run_program(["MOM", "HOME SOON.", "ADA", "YES"], "off", fail=TelexError("down"))
         self.assertIn("PRINTS HERE ONLY", out)
         self.assertIn("HOME SOON STOP ADA", out)
+
+
+class TearLineTests(unittest.TestCase):
+    """One TEAR HERE line for every printout, switched off with [printer] tear_lines."""
+
+    def tty(self, **kw):
+        self.link = FakeLink()
+        return Teletype(self.link, partial(BaudotCodec), **kw)
+
+    def out(self):
+        return BaudotCodec().decode(bytes(self.link.sent)).replace("\r", "")
+
+    def test_tear_feeds_up_to_the_bar(self):
+        tty = self.tty(tear_feed=3)
+        tty.line("- 30 -")
+        tty.tear()
+        self.assertEqual(self.out().split("\n")[1:], ["", tear_line_72(), "", "", "", ""])
+
+    def test_off_prints_none_and_feeds_only_what_a_program_asks(self):
+        tty = self.tty(tear_lines=False)
+        tty.line("- 30 -")
+        tty.tear()
+        tty.tear_top()
+        self.assertEqual(self.out(), "- 30 -\n")
+        tty.tear(2)
+        self.assertEqual(self.out(), "- 30 -\n\n\n")
+
+    def test_telex_and_telegram(self):
+        from ttystation.telex import print_telex
+        tty = self.tty()
+        print_telex(tty, telex(1), "1234 MUSEUM SJ")
+        self.assertIn("NNNN\n\n" + tear_line_72(), self.out())
+        tty = self.tty(tear_lines=False)
+        config = copy.deepcopy(DEFAULTS)
+        config["station"]["cache_dir"] = self.enterContext(tempfile.TemporaryDirectory())
+        from ttystation.programs.telegram import TelegramProgram
+        link = KeyboardLink(["MOM", "HOME SOON.", "ADA"])
+        TelegramProgram(config["telegram"], config, {}).run(
+            Teletype(link, partial(BaudotCodec), tear_lines=False))
+        self.assertNotIn("TEAR HERE", BaudotCodec().decode(bytes(link.sent)))
+
+
+def tear_line_72():
+    from ttystation.text import tear_line
+    return tear_line(72)

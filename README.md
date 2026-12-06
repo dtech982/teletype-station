@@ -342,6 +342,28 @@ A software stop only stops sending characters. The motor keeps running and a
 mechanical or electrical fault is not helped by it: keep a physical switch for
 the motor and loop supply within the operator's reach.
 
+## Tear lines
+
+Everything a visitor takes away ends with the same tear line, so it is plain
+where to tear the paper off:
+
+```
+- - - - - - - - - - - - - - - TEAR HERE - - - - - - - - - - - - - - - -
+```
+
+- **Keepsakes** (photo, name banner, name in Baudot, telegram) have one above
+  and one below, so the piece comes away clean.
+- **News, weather and telexes** have one at the end, after `- 30 -` or
+  `NNNN` (and after a news broadcast that was stopped).
+- After the line the paper feeds `[printer] tear_feed` (6) lines, to bring it
+  up to the tear bar; a program with its own `feed_lines` uses that instead.
+  The calibration's feed step tells you the right number.
+- `[printer] tear_lines = false` leaves them all out (telegrams' sheet sizes
+  too); `[telegram] sheet` still chooses the telegram's own.
+
+Both are under SETTINGS, ALL SETTINGS, PRINTER. Idle-mode wire stories,
+time checks and line tests have none: they run on, like a wire room's roll.
+
 ## Print your photo
 
 ```
@@ -499,8 +521,8 @@ HAPPY BIRTHDAY STOP SEE YOU SATURDAY STOP DIMA
   (33 lines, 5 1/2 inches at 6 lines an inch) when the telegram fits on one,
   which any telegram within the 50-word limit does, or a full sheet (66 lines)
   for a longer one. The paper then feeds `feed_lines` (6) more, to bring the
-  bottom tear line up to the tear bar. `sheet` chooses "auto", "half", "full",
-  or "off" for no tear lines; `sheet_lines` is a full sheet's lines, for
+  bottom tear line up to the tear bar (see [Tear lines](#tear-lines)). `sheet`
+  chooses "auto", "half", "full", or "off" for no tear lines; `sheet_lines` is a full sheet's lines, for
   paper or spacing that differ.
 
 The settings are in `[telegram]`, and at the Teletype under SETTINGS, then

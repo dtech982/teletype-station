@@ -129,6 +129,7 @@ class NewsProgram(Program):
             if stop.reason not in (BREAK_STOP, RETURN_STOP):
                 raise  # Ctrl+C, the photo page...: the station handles those
             tty.recover("--- NEWS STOPPED ---")
+        tty.tear()
 
     def choose_feed(self, tty: Teletype) -> dict | None:
         feeds = self.settings.get("feeds", [])

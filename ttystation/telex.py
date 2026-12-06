@@ -305,6 +305,7 @@ def print_telex(tty: Teletype, item: dict, mine: str, copy_printed: float | None
             tty.newline()
     tty.newline()
     tty.line("NNNN")
+    tty.tear()
 
 
 class Received:

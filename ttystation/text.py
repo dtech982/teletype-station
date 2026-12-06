@@ -73,6 +73,20 @@ def trim(text: str, limit: int) -> str:
     return cut + "..."
 
 
+TEAR = "TEAR HERE"
+
+
+def tear_line(width: int) -> str:
+    """'- - - - - TEAR HERE - - - - -', across the paper: where to tear a
+    printout off, the same on everything the station prints."""
+    dashes = "- " * width
+    if width < len(TEAR) + 6:
+        return dashes[:width].rstrip()
+    left = dashes[:(width - len(TEAR) - 2) // 2].rstrip()
+    line = f"{left} {TEAR} "
+    return line + dashes[:width - len(line)].rstrip()
+
+
 def stamp(dt: datetime | None = None) -> str:
     """'FRI DEC 4 2026 1:34 AM'"""
     dt = dt or datetime.now()

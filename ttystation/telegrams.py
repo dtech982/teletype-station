@@ -98,7 +98,8 @@ def type_telegram(tty: Teletype, config: dict, telegram: Telegram, origin: str =
         lines = telegram_lines(tty, config, telegram, origin, style)
     settings = config.get("telegram") or {}
     lines = [""] + lines + (slip or [])  # a margin under the top edge
-    size = sheet_size(len(lines), settings.get("sheet", "auto"), int(settings.get("sheet_lines", 66)))
+    size = sheet_size(len(lines), settings.get("sheet", "auto"),
+                      int(settings.get("sheet_lines", 66))) if tty.tear_lines else 0
     tty.start_line()
     tty.newline()
     if size:

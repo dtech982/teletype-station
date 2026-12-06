@@ -152,11 +152,13 @@ class BannerProgram(Program):
         lines = render_banner(name, tty.width)
         seconds = round(sum(len(line) + 2 for line in lines) * CHAR_TIME)
         tty.line(f"PRINTING. ABOUT {seconds} SECONDS. TEAR IT OFF WHEN THE PAPER STOPS.")
-        tty.newline(2)
+        tty.newline()
+        tty.tear_top()
+        tty.newline()
         for line in lines:
             tty.line(line)
         tty.newline()
         caption = f"{self.config['station']['name']}  {stamp()}"
         tty.line(caption.center(tty.width).rstrip())
-        tty.newline(self.settings["feed_lines"])  # move the banner up past the tear bar
+        tty.tear(self.settings["feed_lines"])  # move the banner up past the tear bar
         tty.ring("done")

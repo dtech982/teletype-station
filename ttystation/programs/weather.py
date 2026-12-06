@@ -47,3 +47,4 @@ class WeatherProgram(Program):
             tty.paragraph(f"{period['name']}: {period['detailedForecast']}")
             tty.newline()
         tty.line("- 30 -")
+        tty.tear()

@@ -50,7 +50,8 @@ class NewsProgramTests(unittest.TestCase):
         self.assertIn("HEADLINE F\n  SUMMARY OF STORY F.", out)
         self.assertNotIn("HEADLINE G", out)
         self.assertNotIn("?", out.replace("\a", ""))  # no questions between stories
-        self.assertTrue(out.rstrip().endswith("- 30 -"))
+        self.assertIn("- 30 -\n\n- - -", out)
+        self.assertTrue(out.rstrip().endswith("TEAR HERE - - - - - - - - - - - - - - - -"))
 
     def broadcast(self, key: bytes) -> str:
         """Run the news; the visitor presses key once two stories are out."""
@@ -98,7 +99,8 @@ class NewsProgramTests(unittest.TestCase):
     def test_other_keys_do_not_stop_the_broadcast(self):
         out = self.broadcast(BaudotCodec().encode("Q")[-1:])
         self.assertNotIn("NEWS STOPPED", out)
-        self.assertTrue(out.rstrip().endswith("- 30 -"))
+        self.assertIn("- 30 -\n\n- - -", out)
+        self.assertTrue(out.rstrip().endswith("TEAR HERE - - - - - - - - - - - - - - - -"))
 
     def test_other_stops_still_reach_the_station(self):
         link = KeyboardLink(["A"])

@@ -149,17 +149,7 @@ def render(telegram: Telegram, style: str, width: int, name: str, place: str = "
 
 
 SHEETS = ("auto", "half", "full", "off")
-TEAR = "TEAR HERE"
-
-
-def tear_line(width: int) -> str:
-    """'- - - - - TEAR HERE - - - - -', across the paper."""
-    dashes = "- " * width
-    if width < len(TEAR) + 6:
-        return dashes[:width].rstrip()
-    left = dashes[:(width - len(TEAR) - 2) // 2].rstrip()
-    line = f"{left} {TEAR} "
-    return line + dashes[:width - len(line)].rstrip()
+from .text import TEAR, tear_line  # noqa: E402  (the station's one tear line)
 
 
 def sheet_size(lines: int, sheet: str, full: int) -> int:

@@ -20,6 +20,9 @@ code = "us"             # "us" or "ita2"; must match the type box on the machine
 cr_fill = 1             # extra LTRS codes after CR LF; raise if the first letter of a line smears
 unshift_on_space = false
 sim_speed = 1.0         # simulator only: 1.0 is real speed, 2.0 twice as fast, 0 instant
+tear_lines = true       # "- - - TEAR HERE - - -" at the end of a printout: photo, banner,
+                        # telegram, news, weather, telex
+tear_feed = 6           # lines fed after it, to bring it up to the tear bar
 
 [station]
 name = "TELETYPE STATION"

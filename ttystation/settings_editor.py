@@ -72,6 +72,8 @@ SPEC: dict[tuple[str, str], Spec] = {
     ("printer", "cr_fill"): Spec("int", 0, 6, machine=True),
     ("printer", "unshift_on_space"): Spec("bool", machine=True),
     ("printer", "sim_speed"): Spec("float", 0.1, 100),
+    ("printer", "tear_lines"): Spec("bool"),
+    ("printer", "tear_feed"): Spec("int", 0, 20),
     ("station", "name"): Spec("text", length=40, live=True),
     ("station", "answerback"): Spec("text", length=20, live=True),
     ("station", "operator_code"): Spec("secret", why="SET ON THE COMPUTER ONLY."),
@@ -877,7 +879,8 @@ def teletype_on(cfg: dict, link, like):
         factory = partial(BaudotCodec, prn["code"], prn["unshift_on_space"])
     return Teletype(link, factory, width=prn["width"], cr_fill=prn["cr_fill"],
                     echo_input=dev["echo_input"], stop_on_break=like.stop_on_break,
-                    bell=cfg.get("bell"), answerback=like.answerback)
+                    bell=cfg.get("bell"), answerback=like.answerback,
+                    tear_lines=prn.get("tear_lines", True), tear_feed=prn.get("tear_feed", 6))
 
 
 class TeletypeCalibration(Calibration):

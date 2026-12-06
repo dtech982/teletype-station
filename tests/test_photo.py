@@ -362,7 +362,7 @@ class PhotoProgramTests(unittest.TestCase):
         self.assertIn("CODE  ", out)
         self.assertIn("TEST STATION", out)
         self.assertIn(" /  /", out)
-        self.assertIn("TEAR OFF", out)
+        self.assertIn("PRINTED BY TELETYPE.\n\n- - - - - - - - - - - - - - - TEAR HERE", out)
         # one ring when the photo arrives, two when it is ready to tear off
         self.assertIn("\aPHOTO RECEIVED", out)
         self.assertTrue(out.rstrip("\n").endswith("\a\a"))

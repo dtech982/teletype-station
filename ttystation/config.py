@@ -28,6 +28,8 @@ DEFAULTS: dict = {
         "cr_fill": 1,           # extra LTRS codes after each CR LF
         "unshift_on_space": False,
         "sim_speed": 1.0,       # 1.0 is real speed in the simulator
+        "tear_lines": True,     # TEAR HERE at the end of printouts (photo, banner, news, telex...)
+        "tear_feed": 6,         # lines fed after a tear line, to bring it up to the tear bar
     },
     "station": {
         "name": "TELETYPE STATION",
@@ -303,6 +305,7 @@ def build_teletype(config: dict, force_sim: bool = False, fast: bool = False) ->
     return Teletype(link, factory, width=prn["width"], cr_fill=prn["cr_fill"],
                     echo_input=dev["echo_input"],
                     stop_on_break=dev["stop_on_break"] and mode == "serial",
-                    bell=config.get("bell"),
+                    bell=config.get("bell"), tear_lines=prn.get("tear_lines", True),
+                    tear_feed=prn.get("tear_feed", 6),
                     answerback=config["station"]["answerback"] or telex_answerback(config)
                     or config["station"]["name"])

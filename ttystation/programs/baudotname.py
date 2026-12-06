@@ -44,6 +44,7 @@ class BaudotNameProgram(Program):
         lines = code_lines(name, variant)
 
         tty.newline()
+        tty.tear_top()
         tty.line(f"{name} IN BAUDOT, THE 5-UNIT CODE THIS MACHINE SPEAKS")
         tty.newline()
         for line in lines:
@@ -59,5 +60,5 @@ class BaudotNameProgram(Program):
         )
         seconds = len(lines) * CHAR_TIME
         tty.line(f"YOUR NAME TOOK {seconds:.1f} SECONDS TO SEND AT 60 WORDS PER MINUTE.")
-        tty.newline(self.settings["feed_lines"])
+        tty.tear(self.settings["feed_lines"])
         tty.ring("done")

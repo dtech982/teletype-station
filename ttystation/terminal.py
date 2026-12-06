@@ -12,7 +12,7 @@ from contextlib import contextmanager
 from typing import Callable, Protocol
 
 from .baudot import WRU
-from .text import sanitize, strip_controls
+from .text import sanitize, strip_controls, tear_line
 
 # A Model 15 at 60 WPM: 7.42 signal units per character at 45.45 baud.
 CHAR_TIME = 7.42 / 45.45
@@ -331,8 +331,11 @@ class Teletype:
 
     def __init__(self, link: Link, codec_factory: Callable[[], Codec], width: int = 72,
                  cr_fill: int = 1, echo_input: bool = False, stop_on_break: bool = False,
-                 bell: dict | None = None, answerback: str = ""):
+                 bell: dict | None = None, answerback: str = "", tear_lines: bool = True,
+                 tear_feed: int = 6):
         self.link = link
+        self.tear_lines = tear_lines  # [printer] tear_lines: TEAR HERE between printouts
+        self.tear_feed = tear_feed    # lines to bring a tear line up to the tear bar
         self.tx = codec_factory()
         self.rx = codec_factory()
         self.width = width
@@ -497,6 +500,27 @@ class Teletype:
         sub = indent if subsequent_indent is None else subsequent_indent
         for row in textwrap.wrap(clean, self.width, initial_indent=indent, subsequent_indent=sub) or [""]:
             self.line(row)
+
+    def tear_top(self) -> None:
+        """A tear line where a keepsake printout starts, if the station
+        prints them."""
+        if self.tear_lines:
+            self.start_line()
+            self.line(tear_line(self.width))
+            self.newline()
+
+    def tear(self, feed: int | None = None) -> None:
+        """The end of a printout: a tear line, then the paper fed up so the
+        line reaches the tear bar. feed: lines to feed (a program's own
+        feed_lines); None: [printer] tear_feed, and none without tear lines."""
+        self.start_line()
+        if self.tear_lines:
+            self.newline()
+            self.line(tear_line(self.width))
+        if feed is None:
+            feed = self.tear_feed if self.tear_lines else 0
+        if feed:
+            self.newline(feed)
 
     def rule(self, char: str = "-") -> None:
         self.start_line()
