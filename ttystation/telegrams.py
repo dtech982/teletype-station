@@ -40,9 +40,7 @@ def web_access(config: dict) -> str:
 
 def page_url(config: dict) -> str:
     """The telegram page, as a visitor types it: TELETYPE-STATION.VERCEL.APP/TELEGRAM."""
-    from .programs.photo import short_url
-    from .telex import exchange_url
-    return short_url(exchange_url(config) + "/telegram")
+    return short_url_for(config, "/telegram")
 
 
 def station_place(config: dict) -> str:
@@ -66,15 +64,40 @@ def next_number(config: dict) -> str:
     return Numbers(Path(cache) / NUMBERS_FILE).next(config["station"]["name"])
 
 
-def type_telegram(tty: Teletype, config: dict, telegram: Telegram, origin: str = "",
-                  style: str | None = None) -> None:
-    """Type a telegram on this station's blank."""
+def telegram_lines(tty: Teletype, config: dict, telegram: Telegram, origin: str = "",
+                   style: str | None = None) -> list[str]:
+    """The telegram on this station's blank, as lines to type."""
     style = style or (config.get("telegram") or {}).get("style", "classic")
-    lines = render(telegram, style, tty.width, config["station"]["name"],
-                   place=station_place(config), telex_number=telex_number(config),
-                   charset=tty.charset, origin=origin)
+    return render(telegram, style, tty.width, config["station"]["name"],
+                  place=station_place(config), telex_number=telex_number(config),
+                  charset=tty.charset, origin=origin)
+
+
+def delivery_slip(config: dict, code: str, width: int) -> list[str]:
+    """Typed under a shared telegram: where to read it, and its delivery code."""
+    import textwrap
+    url = short_url_for(config, "/t")
+    shown = f"{code[:4]}-{code[4:]}"
+    return ["", "-" * min(width, 40)] + textwrap.wrap(
+        f"TO READ THIS TELEGRAM ON A PHONE, SHARE IT, OR ANSWER IT: GO TO {url}", width) + \
+        [f"DELIVERY CODE  {shown}"]
+
+
+def short_url_for(config: dict, path: str) -> str:
+    from .programs.photo import short_url
+    from .telex import exchange_url
+    return short_url(exchange_url(config) + path)
+
+
+def type_telegram(tty: Teletype, config: dict, telegram: Telegram, origin: str = "",
+                  style: str | None = None, lines: list[str] | None = None,
+                  slip: list[str] | None = None) -> None:
+    """Type a telegram on this station's blank (lines: already rendered), with
+    a delivery slip under it if it was shared, between tear lines."""
+    if lines is None:
+        lines = telegram_lines(tty, config, telegram, origin, style)
     settings = config.get("telegram") or {}
-    lines = [""] + lines  # a margin under the top edge
+    lines = [""] + lines + (slip or [])  # a margin under the top edge
     size = sheet_size(len(lines), settings.get("sheet", "auto"), int(settings.get("sheet_lines", 66)))
     tty.start_line()
     tty.newline()
@@ -97,7 +120,9 @@ def web_telegram(item: dict, config: dict) -> Telegram:
 
 def print_web_telegram(tty: Teletype, item: dict, config: dict) -> None:
     tty.ring("received")
-    type_telegram(tty, config, web_telegram(item, config), origin="WEB")
+    reply_to = item.get("reply_to")
+    type_telegram(tty, config, web_telegram(item, config),
+                  origin=f"WEB REPLY TO {reply_to}" if reply_to else "WEB")
     tty.ring("done")
 
 

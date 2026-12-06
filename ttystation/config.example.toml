@@ -117,6 +117,8 @@ web = "code"            # "code": only with a code SEND A TELEGRAM prints here (
 filter = true           # keep profanity off the paper, disguised spellings too (web telegrams and telexes)
 filter_words = []       # more words for the filter to stop, e.g. ["DARN"]
 hold = false            # true: web telegrams wait until the operator prints them (SETTINGS, TELEX, G)
+share = true            # offer to put a telegram online too: a delivery code prints under it,
+                        # to read it on a phone and answer it once (telex stations only)
 
 [hangman]
 max_misses = 6

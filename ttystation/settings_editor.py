@@ -125,6 +125,7 @@ SPEC: dict[tuple[str, str], Spec] = {
                                                    ("HALF A SHEET", "half"), ("A FULL SHEET", "full"),
                                                    ("NO TEAR LINES", "off")), live=True),
     ("telegram", "sheet_lines"): Spec("int", 20, 200, live=True),
+    ("telegram", "share"): Spec("bool", live=True),
     ("telegram", "web"): Spec("special", why="SEE TELEX IN SETTINGS, THEN G."),
     ("telegram", "filter"): Spec("special", why="SEE TELEX IN SETTINGS, THEN G."),
     ("telegram", "filter_words"): Spec("special", why="SEE TELEX IN SETTINGS, THEN G."),

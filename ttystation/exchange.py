@@ -44,6 +44,15 @@ for one telegram:
                     -> {"ref"}: the sender's receipt, for
     POST /api/telex {"action": "telegram_status", "ref"}         waiting, held, printed, declined
 
+Telegrams typed at a station can be shared: the station sends the lines it
+printed, and gets a delivery code to print under the telegram. Whoever has the
+code can read it on the web, and send one reply, which prints at that station:
+
+    POST /api/telex {"action": "telegram_share", "lines", "to", "text", "sender", "number"}
+                    (the station, logged in) -> {"code"}
+    POST /api/telex {"action": "shared", "code"}                 the telegram, to show
+    POST /api/telex {"action": "reply", "code", "to", "text", "sender"} -> {"ref"}
+
 A station with the word filter on has telegrams checked here as well, so the
 sender is told at once to reword (see wordfilter.py). The station reports
 what became of each telegram: printed, held for the operator, or declined.
@@ -116,6 +125,12 @@ TELEGRAM_CODE_TTL = 30 * 60     # a code printed at the station lasts this long,
 TELEGRAM_CODES = (60, 3600)     # codes a station prints an hour
 TELEGRAM_BAD_CODE = (10, 3600)  # wrong codes from one address an hour: 4 characters, no guessing
 MAX_FILTER_WORDS = 100
+SHARE_KEEP = 30 * 86400         # a shared telegram can be read this long
+SHARES = (60, 3600)             # telegrams a station shares an hour
+BAD_SHARE = (30, 3600)          # unknown delivery codes from one address an hour
+MAX_SHARE_LINES = 60
+MAX_SHARE_WIDTH = 132
+CODE_LETTERS = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"
 MAX_DIRECTORY = 5000            # listed stations; past this, new stations join unlisted
 
 
@@ -246,7 +261,8 @@ class Exchange:
         action = data.get("action")
         if action == "join":
             return self.join(ip, data)
-        if action in ("telegram_station", "telegram_preview", "telegram", "telegram_status"):
+        if action in ("telegram_station", "telegram_preview", "telegram", "telegram_status",
+                      "shared", "reply"):
             return self.web_telegram(action, data, ip)
         if action == "remove":
             if not owner_token:
@@ -292,6 +308,8 @@ class Exchange:
             return self.telegram_report(me, data.get("ref"), data.get("state"))
         if action == "telegram_code":
             return self.telegram_code(me)
+        if action == "telegram_share":
+            return self.share(me, data)
         raise JobError(400, f"Unknown action {action!r}.")
 
     def _lookup_limit(self, me: dict) -> None:
@@ -503,6 +521,10 @@ class Exchange:
             raise JobError(429, "Too many requests from this address. Please wait a while.")
         if action == "telegram_status":
             return self.telegram_status(data.get("ref"))
+        if action == "shared":
+            return self.shared(ip, data.get("code"))
+        if action == "reply":
+            return self.reply(ip, data)
         number = valid_number(data.get("number"))
         to = self._station(number)
         access = telegram_access(to.get("telegrams")) if to else "off"
@@ -579,7 +601,7 @@ class Exchange:
         return {"lines": lines, "words": len(f"{body} {telegram['sender']}".split()),
                 "problem": self._problem(to, telegram)}
 
-    def send_telegram(self, ip: str, to: dict, telegram: dict) -> dict:
+    def send_telegram(self, ip: str, to: dict, telegram: dict, reply_to: str = "") -> dict:
         problem = self._problem(to, telegram)
         if problem:
             raise JobError(400, problem)
@@ -591,10 +613,91 @@ class Exchange:
         ref = "".join(secrets.choice("ABCDEFGHJKLMNPQRSTUVWXYZ23456789") for _ in range(8))
         self._put(f"tg:{ref}", {"to": to["number"], "name": to["name"], "state": "waiting",
                                 "sent": self.clock(), "at": self.clock()}, TELEGRAM_KEEP)
-        self._post(to["number"], {"type": "telegram", "to": to["number"], "ref": ref,
-                                  "to_name": telegram["to"], "text": telegram["text"],
-                                  "sender": telegram["sender"], "sent": self.clock()})
+        item = {"type": "telegram", "to": to["number"], "ref": ref, "to_name": telegram["to"],
+                "text": telegram["text"], "sender": telegram["sender"], "sent": self.clock()}
+        if reply_to:
+            item["reply_to"] = reply_to
+        self._post(to["number"], item)
         return {"ref": ref, "name": to["name"], "state": "waiting"}
+
+    # Shared telegrams: typed at a station, read on the web with a delivery code
+
+    @staticmethod
+    def _code(value: object) -> str:
+        code = re.sub(r"[\s-]", "", value).upper() if isinstance(value, str) else ""
+        return code if re.fullmatch(r"[A-Z0-9]{8}", code) else ""
+
+    def share(self, me: dict, data: dict) -> dict:
+        raw = data.get("lines")
+        if not isinstance(raw, list) or not raw or len(raw) > MAX_SHARE_LINES:
+            raise JobError(400, "Send the telegram's lines.")
+        lines = []
+        for line in raw:  # as printed: spaces kept, only what every machine prints
+            if not isinstance(line, str):
+                raise JobError(400, "Send the telegram's lines.")
+            lines.append("".join(ch for ch in line.upper() if ch in ALLOWED)[:MAX_SHARE_WIDTH].rstrip())
+        telegram = self._telegram_fields(data)
+        if me.get("filter", True):
+            from .wordfilter import WordFilter
+            raw_fields = telegram["raw"]
+            if WordFilter(me.get("filter_words", [])).check(*raw_fields.values(), *lines):
+                raise JobError(400, "This telegram has words the station does not share.")
+        if self.limiter.hit("shares", me["number"], SHARES):
+            raise JobError(429, "Too many telegrams shared this hour. Please wait a while.")
+        record = {"station": me["number"], "name": me["name"], "place": me.get("place", ""),
+                  "lines": lines, "to": telegram["to"], "sender": telegram["sender"],
+                  "number": clean_text(data.get("number"), 12), "shared": self.clock(), "reply": ""}
+        for _ in range(20):
+            code = "".join(secrets.choice(CODE_LETTERS) for _ in range(8))
+            if self._put(f"share:{code}", record, SHARE_KEEP, nx=True):
+                return {"code": code, "days": SHARE_KEEP // 86400}
+        raise JobError(503, "No delivery code could be made. Please try again.")
+
+    def _shared_record(self, ip: str, code: object) -> tuple[str, dict]:
+        if self.limiter.over("bad-share", ip, BAD_SHARE):
+            raise JobError(429, "Too many unknown delivery codes from this address. Please wait.")
+        code = self._code(code)
+        record = self._get(f"share:{code}") if code else None
+        if record is None:
+            self.limiter.hit("bad-share", ip, BAD_SHARE)
+            raise JobError(404, "No telegram with that delivery code (codes last 30 days).")
+        return code, record
+
+    def shared(self, ip: str, code: object) -> dict:
+        """A shared telegram, to show on the web, and whether it can be answered."""
+        code, record = self._shared_record(ip, code)
+        station = self._station(record["station"])
+        access = telegram_access(station.get("telegrams")) if station else "off"
+        return {"code": code, "lines": record["lines"], "name": record["name"],
+                "place": record["place"], "to": record["to"], "sender": record["sender"],
+                "number": record["station"], "telegram": record["number"],
+                "replied": bool(record.get("reply")), "can_reply": access != "off" and
+                not record.get("reply"), "max_words": TELEGRAM_WORDS, "shared": record["shared"]}
+
+    def reply(self, ip: str, data: dict) -> dict:
+        """The one reply a shared telegram allows: it prints at the station
+        that sent it. The delivery code stands in for a station's code."""
+        code, record = self._shared_record(ip, data.get("code"))
+        if record.get("reply"):
+            raise JobError(409, "This telegram has been answered already.")
+        to = self._station(record["station"])
+        if to is None or telegram_access(to.get("telegrams")) == "off":
+            raise JobError(403, "The station that sent this telegram does not take replies.")
+        telegram = self._telegram_fields(data)
+        problem = self._problem(to, telegram)
+        if problem:
+            raise JobError(400, problem)
+        if not self._put(f"share-reply:{code}", 1, SHARE_KEEP, nx=True):  # one, even at once
+            raise JobError(409, "This telegram has been answered already.")
+        try:
+            sent = self.send_telegram(ip, to, telegram, reply_to=record["number"] or "A TELEGRAM")
+        except JobError:
+            self.store.delete(f"tty:telex:share-reply:{code}")
+            raise
+        record["reply"] = sent["ref"]
+        ttl = max(60, int(record["shared"] + SHARE_KEEP - self.clock()))
+        self._put(f"share:{code}", record, ttl)
+        return sent
 
     def _telegram_state(self, ref: object, number: str, state: str) -> bool:
         if not isinstance(ref, str) or not re.fullmatch(r"[A-Z0-9]{8}", ref):

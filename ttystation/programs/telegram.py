@@ -43,12 +43,51 @@ class TelegramProgram(Program):
             tty.line(f"THAT IS {words} WORDS. UP TO {limit}, PLEASE. TYPE IT AGAIN, SHORTER.")
         sender = tty.read_line("FROM: ", timeout=timeout) or ""
 
-        from ..telegrams import next_number, type_telegram
+        share = self.ask_share(tty, timeout)
+
+        from ..telegrams import next_number, telegram_lines, type_telegram
         telegram = Telegram(to=to.strip(), body=telegram_body(message), sender=sender.strip(),
                             service=str(self.settings.get("service", "") or "").upper(),
                             number=next_number(self.config), filed=datetime.now())
-        type_telegram(tty, self.config, telegram, style=self.settings.get("style"))
+        lines = telegram_lines(tty, self.config, telegram, style=self.settings.get("style"))
+        slip = self.share(tty, telegram, lines) if share else None
+        type_telegram(tty, self.config, telegram, lines=lines, slip=slip)
         tty.ring("done")
+
+    def ask_share(self, tty: Teletype, timeout: float) -> bool:
+        """Whether the visitor wants the telegram online too, to read on a
+        phone with the delivery code typed under it (and to answer once)."""
+        if not self.settings.get("share", True) or self.services.get("telex") is None:
+            return False
+        from ..telegrams import telex_number
+        if not telex_number(self.config):
+            return False
+        answer = tty.read_line("SHARE IT ONLINE TOO, TO READ ON A PHONE? TYPE YES OR NO: ",
+                               timeout=timeout)
+        return bool(answer) and answer.strip().upper().startswith("Y")
+
+    def share(self, tty: Teletype, telegram: Telegram, lines: list[str]) -> list[str] | None:
+        """Keep the telegram at the exchange; the delivery slip to type under
+        it, or None (it still prints, only without a code)."""
+        from ..telegrams import delivery_slip
+        from ..telex import TelexError
+        from ..wordfilter import from_settings
+        word_filter = from_settings(self.settings)
+        if word_filter and word_filter.check(telegram.to, telegram.body, telegram.sender):
+            tty.paragraph("THIS TELEGRAM HAS WORDS THAT ARE NOT SHARED ONLINE. IT PRINTS HERE "
+                          "ONLY.")
+            return None
+        try:
+            reply = self.services["telex"].share(lines, {
+                "to": telegram.to, "text": telegram.body, "sender": telegram.sender,
+                "number": telegram.number})
+            code = str(reply["code"])
+        except (TelexError, KeyError, TypeError) as exc:
+            log.warning("telegram share: %s", exc)
+            tty.paragraph("THE TELEGRAM OFFICE CANNOT BE REACHED NOW, SO THIS ONE PRINTS HERE "
+                          "ONLY.")
+            return None
+        return delivery_slip(self.config, code, tty.width)
 
     def from_a_phone(self, tty: Teletype, timeout: float) -> bool:
         """How to send this machine a telegram from a phone or computer, if it

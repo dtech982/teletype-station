@@ -135,6 +135,11 @@ class TelexClient:
         """A code for the Teletype to print: one telegram from the web page."""
         return self.call({"action": "telegram_code"})
 
+    def share(self, lines: list[str], telegram: dict) -> dict:
+        """Keep a telegram typed here at the exchange, to be read with a
+        delivery code: {"code", "days"}."""
+        return self.call({"action": "telegram_share", "lines": lines, **telegram})
+
     def telegram_report(self, ref: str, state: str) -> None:
         """A held web telegram was printed or declined here."""
         self.call({"action": "telegram_report", "ref": ref, "state": state})
@@ -264,7 +269,9 @@ def checked_item(item: object) -> dict | None:
             return None
         return {"type": "telegram", "number": number, "to": to, "ref": ref.upper(), "text": text,
                 "to_name": clean_text(item.get("to_name"), 40),
-                "sender": clean_text(item.get("sender"), 40), "sent": item_time(item.get("sent"))}
+                "sender": clean_text(item.get("sender"), 40), "sent": item_time(item.get("sent")),
+                **({"reply_to": clean_text(item["reply_to"], 16)}
+                   if isinstance(item.get("reply_to"), str) and item["reply_to"].strip() else {})}
     if item.get("type") == "receipt":
         to, about = normal_number(item.get("to")), item.get("about")
         if not to or not isinstance(about, int) or isinstance(about, bool) or not 0 < about < 10**9:

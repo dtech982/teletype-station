@@ -35,6 +35,10 @@
       "destination": "/telegram.html"
     },
     {
+      "source": "/t",
+      "destination": "/delivery.html"
+    },
+    {
       "source": "/install.sh",
       "destination": "https://raw.githubusercontent.com/dtech982/teletype-station/main/scripts/install.sh"
     },

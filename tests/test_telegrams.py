@@ -203,6 +203,12 @@ class FakeClient:
             raise self.fail
         return {"code": "K7HX", "minutes": 30}
 
+    def share(self, lines, telegram):
+        if getattr(self, "fail", None):
+            raise self.fail
+        self.shared = (lines, telegram)
+        return {"code": "K7Q4MX2P", "days": 30}
+
 
 def telegram(number, text="HAPPY BIRTHDAY. SEE YOU SATURDAY.", ref="K7Q4MX2P"):
     return {"type": "telegram", "number": number, "to": "9101234", "ref": ref, "to_name": "MARGARET",
@@ -232,6 +238,10 @@ class MailroomTelegramTests(unittest.TestCase):
 
     def out(self):
         return BaudotCodec().decode(bytes(self.link.sent)).replace("\r", "")
+
+    def test_a_reply_says_what_it_answers(self):
+        self.make([{**telegram(1), "reply_to": "TS004"}])
+        self.assertIn("CK 8 PD WEB REPLY TO TS004", self.out())
 
     def test_prints_on_the_blank(self):
         self.make([telegram(1)])
@@ -397,8 +407,8 @@ class ProgramTests(unittest.TestCase):
 
     def test_off_or_not_on_the_network(self):
         for web, client in (("off", True), ("open", False)):
-            out = self.run_program(["MOM", "HOME SOON.", "ADA"], web, client)
-            self.assertNotIn("PHONE", out)
+            out = self.run_program(["MOM", "HOME SOON.", "ADA", "NO"], web, client)
+            self.assertNotIn("FROM A PHONE", out)
             self.assertIn("HOME SOON STOP ADA", out)
 
 
@@ -487,3 +497,119 @@ class MainMenuWordTests(unittest.TestCase):
         link = KeyboardLink(["MENU"])
         tty = Teletype(link, partial(BaudotCodec))  # menu_word off: an answer like any other
         self.assertEqual(tty.read_line("?"), "MENU")
+
+
+class ShareTests(unittest.TestCase):
+    """A telegram typed at a station, shared: read with a delivery code, answered once."""
+
+    def setUp(self):
+        self.clock = Clock()
+        self.ex = Exchange(MemoryStore(self.clock), self.clock)
+        self.a = self.ex.handle({"action": "join", "area": "910", "key": KEY_A, "name": "MUSEUM",
+                                 "place": "SAN JOSE, CALIF.", "telegrams": "code"}, {}, "1.1.1.1", None)
+
+    def share(self, text="HOME SOON STOP", lines=("TS001 CK 4 PD MUSEUM", "MOM", "HOME SOON STOP ADA")):
+        return self.ex.handle({"action": "telegram_share", "lines": list(lines), "to": "MOM",
+                               "text": text, "sender": "ADA", "number": "TS001"},
+                              {"x-telex-number": self.a["number"], "authorization": f"Bearer {KEY_A}"},
+                              "1.1.1.1", None)
+
+    def web(self, action, ip="2.2.2.2", **data):
+        return self.ex.handle({"action": action, **data}, {}, ip, None)
+
+    def test_shared_then_read_by_code(self):
+        code = self.share()["code"]
+        self.assertEqual(len(code), 8)
+        shown = self.web("shared", code=f"{code[:4]}-{code[4:].lower()}")
+        self.assertEqual(shown["lines"], ["TS001 CK 4 PD MUSEUM", "MOM", "HOME SOON STOP ADA"])
+        self.assertEqual((shown["name"], shown["telegram"]), ("MUSEUM", "TS001"))
+        self.assertTrue(shown["can_reply"])
+        with self.assertRaises(JobError) as caught:
+            self.web("shared", code="ZZZZZZZZ")
+        self.assertEqual(caught.exception.status, 404)
+
+    def test_lines_are_cleaned_and_filtered(self):
+        code = self.share(lines=["  BOX : \x07 ok", "x" * 300])["code"]
+        lines = self.web("shared", code=code)["lines"]
+        self.assertEqual(lines[0], "  BOX :  OK")
+        self.assertEqual(len(lines[1]), 132)
+        with self.assertRaises(JobError):
+            self.share(text="WHAT THE SH1T")
+        with self.assertRaises(JobError):  # stations only
+            self.web("telegram_share", lines=["HI"])
+
+    def test_one_reply_prints_at_the_station(self):
+        code = self.share()["code"]
+        sent = self.web("reply", code=code, to="ADA", text="Welcome home.", sender="Mom")
+        self.assertEqual(sent["name"], "MUSEUM")
+        inbox = self.ex.handle({"action": "inbox", "after": 0},
+                               {"x-telex-number": self.a["number"], "authorization": f"Bearer {KEY_A}"},
+                               "1.1.1.1", None)
+        item = inbox["items"][-1]
+        self.assertEqual((item["type"], item["reply_to"], item["text"]),
+                         ("telegram", "TS001", "WELCOME HOME."))
+        shown = self.web("shared", code=code)
+        self.assertTrue(shown["replied"])
+        self.assertFalse(shown["can_reply"])
+        with self.assertRaises(JobError) as caught:
+            self.web("reply", code=code, to="ADA", text="Again.", sender="Mom")
+        self.assertEqual(caught.exception.status, 409)
+
+    def test_a_rude_reply_does_not_use_up_the_reply(self):
+        code = self.share()["code"]
+        with self.assertRaises(JobError) as caught:
+            self.web("reply", code=code, to="ADA", text="sh1t", sender="Mom")
+        self.assertEqual(caught.exception.status, 400)
+        self.web("reply", code=code, to="ADA", text="Welcome home.", sender="Mom")
+
+    def test_no_reply_when_the_station_takes_no_telegrams(self):
+        code = self.share()["code"]
+        self.ex.handle({"action": "profile", "telegrams": "off"},
+                       {"x-telex-number": self.a["number"], "authorization": f"Bearer {KEY_A}"},
+                       "1.1.1.1", None)
+        self.assertFalse(self.web("shared", code=code)["can_reply"])
+        with self.assertRaises(JobError) as caught:
+            self.web("reply", code=code, to="ADA", text="Hi.", sender="Mom")
+        self.assertEqual(caught.exception.status, 403)
+
+    def test_codes_expire(self):
+        code = self.share()["code"]
+        self.clock.now += 31 * 86400
+        with self.assertRaises(JobError):
+            self.web("shared", code=code)
+
+    def test_guessing_codes_is_limited(self):
+        for _ in range(30):
+            with self.assertRaises(JobError):
+                self.web("shared", code="ZZZZZZZZ")
+        code = self.share()["code"]
+        with self.assertRaises(JobError) as caught:
+            self.web("shared", code=code)
+        self.assertEqual(caught.exception.status, 429)
+
+
+class ShareProgramTests(unittest.TestCase):
+    """SEND A TELEGRAM offers to share it, and types the delivery slip under it."""
+
+    run_program = ProgramTests.run_program
+
+    def test_shared_with_a_slip(self):
+        out = self.run_program(["MOM", "HOME SOON.", "ADA", "YES"], "off")
+        self.assertIn("SHARE IT ONLINE TOO", out)
+        self.assertIn("GO TO TELETYPE-STATION.VERCEL.APP/T", out)
+        self.assertIn("DELIVERY CODE  K7Q4-MX2P", out)
+        self.assertLess(out.index("DELIVERY CODE"), out.rindex("TEAR HERE"))
+
+    def test_not_shared(self):
+        out = self.run_program(["MOM", "HOME SOON.", "ADA", "NO"], "off")
+        self.assertNotIn("DELIVERY CODE", out)
+        self.assertIn("HOME SOON STOP ADA", out)
+
+    def test_filtered_or_unreachable_still_prints(self):
+        from ttystation.telex import TelexError
+        out = self.run_program(["MOM", "SH1T HAPPENS.", "ADA", "YES"], "off")
+        self.assertIn("NOT SHARED ONLINE", out)
+        self.assertNotIn("DELIVERY CODE", out)
+        out = self.run_program(["MOM", "HOME SOON.", "ADA", "YES"], "off", fail=TelexError("down"))
+        self.assertIn("PRINTS HERE ONLY", out)
+        self.assertIn("HOME SOON STOP ADA", out)

@@ -136,6 +136,7 @@ DEFAULTS: dict = {
         "filter": True,         # keep profanity off the paper (web telegrams and telexes)
         "filter_words": [],     # more words for the filter to stop
         "hold": False,          # web telegrams wait for the operator before they print
+        "share": True,          # offer to put a telegram online, with a delivery code
     },
     "hangman": {
         "max_misses": 6,

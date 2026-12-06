@@ -565,6 +565,39 @@ Held telegrams are kept in `telegram-held.json` in the cache folder, readable
 only by the computer's user, for up to 30 days. The exchange keeps a sent
 telegram only until the station has it, and the receipt for 30 days.
 
+### Delivery codes: a telegram to read on a phone
+
+A telegram typed at the station can go online too, so whoever it is for can
+read it on a phone, pass it on, and answer it. After FROM, SEND A TELEGRAM
+asks `SHARE IT ONLINE TOO, TO READ ON A PHONE? TYPE YES OR NO`. On YES, a
+delivery slip is typed under the telegram, above the bottom tear line:
+
+```
+----------------------------------------
+TO READ THIS TELEGRAM ON A PHONE, SHARE IT, OR ANSWER IT: GO TO
+TELETYPE-STATION.VERCEL.APP/T
+DELIVERY CODE  K7Q4-MX2P
+```
+
+- **teletype-station.vercel.app/t** asks for the code (or `/t?code=K7Q4MX2P`
+  opens it at once) and shows the telegram exactly as it was typed, in
+  Courier, with a button to share the link.
+- **One reply** can be sent from that page. It prints at the station the
+  telegram came from, on the blank, routed `PD WEB REPLY TO TS001`, and goes
+  through the same word filter, limits and HOLD as any web telegram. The
+  delivery code stands in for a printed code, so a reply arrives even when
+  the station takes web telegrams only with a code; with `web = "off"` no
+  replies are taken.
+- The word filter runs first: a telegram it stops still prints, but is not
+  shared. If the exchange cannot be reached, the telegram prints without a
+  slip.
+- Only stations on the telex network can share. `share = false` in
+  `[telegram]` (or SETTINGS, ALL SETTINGS, TELEGRAM) stops the question.
+
+A shared telegram is kept at the exchange for 30 days, listed nowhere, and
+readable only with its code; unknown codes are limited to 30 an hour from one
+address, so they cannot be guessed.
+
 ## Telex: station to station
 
 Teletype stations can send each other telexes, as machines did on the Telex
@@ -988,9 +1021,9 @@ scripts/          One-line installers (also served at teletype-station.vercel.ap
   relay_server.py The hosted relay (Vercel Functions in api/ use it)
   relay_client.py Station side of the relay, Wi-Fi fallback
   ratelimit.py    Per-visitor limits, shared by both servers
-  web/            The photo page and the telegram page: HTML, CSS, JS
+  web/            The photo page, the telegram page and the delivery page: HTML, CSS, JS
   telegram_form.py The typed telegram blank (heading box, date line, word count)
-  telegrams.py    Web telegrams at the station: typing them, holding them
+  telegrams.py    Telegrams at the station: typing them, delivery slips, holding web ones
   wordfilter.py   The profanity filter
   programs/       About, news, weather, telegram, photo, games, name banner, name in Baudot
 tests/            python -m unittest
