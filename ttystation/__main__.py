@@ -267,8 +267,13 @@ def main(argv: list[str] | None = None) -> int:
             # For DOCTOR typed at the menu: what the running station has set up.
             config["runtime"] = {"config_path": path, "photo_url": services.get("url")}
             programs = load_programs(config, services)
+            idle = None
+            if config["idle"]["enabled"] and "news" in config["station"]["programs"] \
+                    and config["news"].get("feeds"):
+                from .idle import IdleMode
+                idle = IdleMode(config)
             try:
-                Station(tty, config, programs, build_menu(config, programs)).run()
+                Station(tty, config, programs, build_menu(config, programs), idle=idle).run()
             except RestartRequested:
                 logging.getLogger(__name__).info("restarting after an update")
                 tty.close()

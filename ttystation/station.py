@@ -32,8 +32,10 @@ def key_list(entries) -> str:
 
 class Station:
     def __init__(self, tty: Teletype, config: dict, programs: list[Program],
-                 menu: list[Program | Category] | None = None):
+                 menu: list[Program | Category] | None = None, idle=None):
         self.tty = tty
+        self.idle = idle  # idle.IdleMode: prints the wire while no one is here
+        self.last_input = time.monotonic()
         self.config = config
         self.programs = programs
         self.entries = programs if menu is None else menu
@@ -60,11 +62,14 @@ class Station:
 
     def run(self) -> None:
         self.banner()
+        if self.idle is not None:
+            self.idle.start()
         show_menu = True
         while True:
             if show_menu:
                 self.menu()
-            choice = self.ask("SELECTION: ")
+            self.last_input = time.monotonic()  # idle time counts from each menu question
+            choice = self.ask_main()
             if choice is None:  # BREAK: start over at the top
                 show_menu = True
                 continue
@@ -105,6 +110,34 @@ class Station:
                 self.run_program(program)
                 return
             tty.line(f"NOT UNDERSTOOD. TYPE {key_list(category.items)}, OR JUST CAR RET.")
+
+    def ask_main(self) -> str | None:
+        """The main menu's question. While it waits, idle mode may go on the
+        wire; the prompt is given again after anything it prints. None:
+        BREAK, or the wire was stopped, so the menu is printed again."""
+        if self.idle is None:
+            return self.ask("SELECTION: ")
+        from .idle import stopped_by_visitor
+        prompt = "SELECTION: "
+        while True:
+            try:
+                answer = self.tty.read_line(prompt, timeout=self.idle.poll_seconds(), quiet_timeout=True)
+            except PrintStopped:  # BREAK at the prompt
+                self.tty.recover(None)
+                self.idle.visitor_came()
+                return None
+            if answer is not None:
+                self.idle.visitor_came()
+                return answer
+            try:
+                printed = self.idle.run(self.tty, self.last_input)
+            except PrintStopped as stop:
+                if not stopped_by_visitor(stop):
+                    raise
+                self.tty.recover("--- WIRE STOPPED ---")
+                self.idle.visitor_came()
+                return None
+            prompt = "SELECTION: " if printed else None
 
     def ask(self, prompt: str, timeout: float | None = None) -> str | None:
         """A menu question. BREAK abandons it, as it would a program: None,

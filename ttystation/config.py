@@ -57,6 +57,7 @@ DEFAULTS: dict = {
         "received": 1,          # when something arrives for the visitor, e.g. their photo
         "done": 2,              # when a keepsake (photo, banner, name) is ready to tear off
         "attention": 1,         # when the visitor must act, e.g. after a long printout
+        "bulletin": 5,          # a big story arriving on the wire in idle mode
         "long_seconds": 60,     # printing at least this long before a prompt rings once
     },
     "news": {
@@ -75,6 +76,18 @@ DEFAULTS: dict = {
             {"name": "HISTORY AND CULTURE - SMITHSONIAN",
              "url": "https://www.smithsonianmag.com/rss/latest_articles/"},
         ],
+    },
+    "idle": {
+        # With no one at the machine, it goes on the wire (see ttystation/idle.py).
+        "enabled": True,
+        "after_minutes": 10,      # quiet time at the menu before it starts
+        "check_minutes": 5,       # how often the wires are read
+        "wires": [],              # names from [[news.feeds]] to follow; empty: all of them
+        "max_stories_per_hour": 4,  # to spare the paper; bulletins always print
+        "bulletins": True,        # big stories (on two wires, or BREAKING) print with 5 rings
+        "time_check": True,       # a time check on the hour
+        "line_test": "09:00",     # daily RYRY and quick-brown-fox test from this time; "" for none
+        "quiet_hours": "22:00-07:00",  # nothing prints in these hours; "" to print day and night
     },
     "weather": {
         "place": "SAN JOSE, CALIF.",

@@ -28,6 +28,7 @@ BELL_DEFAULTS = {
     "received": 1,      # something arrived for the visitor, e.g. their photo
     "done": 2,          # a keepsake finished printing: tear it off
     "attention": 1,     # the visitor must act, or the machine waits after a long printout
+    "bulletin": 5,      # a big story on the wire, in idle mode (as the news wires rang)
     "long_seconds": 60, # printing this long, then waiting for the visitor, rings once
 }
 BELL_GAP = 0.4          # seconds between rings, so each one is heard
@@ -126,6 +127,16 @@ class ConsoleLink:
                 time.sleep(self._delay)
 
     def read(self, timeout: float) -> bytes:
+        """A whole typed line (RETURN ends it). On macOS and Linux, b"" if
+        nothing was typed within timeout, so waiting questions can time out
+        and idle mode can print; elsewhere it waits for the line."""
+        if self._input is input and sys.platform != "win32":
+            import select
+            try:
+                if not select.select([sys.stdin], [], [], timeout)[0]:
+                    return b""
+            except (OSError, ValueError):
+                pass
         line = sanitize(self._input(), self._keyboard.charset)
         return self._keyboard.encode(line) + self._keyboard.encode("\r")
 
@@ -423,7 +434,8 @@ class Teletype:
 
     # Input -------------------------------------------------------------
 
-    def read_line(self, prompt: str | None = None, timeout: float | None = None) -> str | None:
+    def read_line(self, prompt: str | None = None, timeout: float | None = None,
+                  quiet_timeout: bool = False) -> str | None:
         """Wait for a line ending in CAR RET. Returns None on timeout.
 
         On a single current loop the keyboard prints its own characters, so
@@ -431,6 +443,9 @@ class Teletype:
         the paper. BREAK abandons the question (PrintStopped, reason
         BREAK_STOP) when stop_on_break is set. WRU gets the answer-back, and
         the question is asked again.
+
+        quiet_timeout: a look-up while waiting (idle mode). The timeout counts
+        only while nothing is typed, and leaves the carriage where it is.
         """
         self.ring_if_long()
         if prompt:
@@ -442,7 +457,11 @@ class Teletype:
             wait = 0.25
             if deadline is not None:
                 remaining = deadline - time.monotonic()
-                if remaining <= 0:
+                if remaining <= 0 and quiet_timeout and chars:
+                    deadline, remaining = None, 0.25  # someone is typing: wait for them
+                elif remaining <= 0 and quiet_timeout:
+                    return None
+                elif remaining <= 0:
                     self._end_input()
                     return None
                 wait = min(wait, remaining)

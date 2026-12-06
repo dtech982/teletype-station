@@ -55,6 +55,7 @@ win = 1                 # a game won
 received = 1            # something arrived for the visitor, e.g. their photo
 done = 2                # a keepsake (photo, banner, name) is ready to tear off
 attention = 1           # the visitor must act, e.g. the photo address changed
+bulletin = 5            # a big story on the wire in idle mode
 long_seconds = 60       # after printing this long, a prompt rings once (news, about)
 
 [news]
@@ -123,6 +124,21 @@ idle_timeout = 300
 
 # Print your photo: the web page converts a picture to characters and sends
 # them here. Needs:  pip install -e ".[web]"
+# Idle mode: with no one at the machine, it goes on the wire. New stories print
+# as they are published; big ones (on two wires at once, or BREAKING) print as
+# BULLETINS with 5 rings, as on the real news wires. Also a time check on the
+# hour and a daily line test (RYRYRY and the quick brown fox).
+[idle]
+enabled = true
+after_minutes = 10        # quiet time at the menu before it starts
+check_minutes = 5         # how often the wires are read
+wires = []                # e.g. ["WORLD NEWS - BBC"]; empty: every wire in [[news.feeds]]
+max_stories_per_hour = 4  # to spare the paper; bulletins always print
+bulletins = true
+time_check = true
+line_test = "09:00"       # "" for none
+quiet_hours = "22:00-07:00"  # nothing prints then; "" to print day and night
+
 [photo]
 wait_minutes = 10       # how long a pairing code stays good
 max_lines = 80          # tallest picture accepted

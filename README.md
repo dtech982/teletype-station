@@ -163,6 +163,38 @@ would be misleading.
 `ttystation/config.example.toml` lists other tested feeds that can be swapped in, such
 as NASA or PBS NewsHour.
 
+## Idle mode: on the wire
+
+When no one has used the machine for 10 minutes, the station "goes on the
+wire" and prints by itself, the way a newsroom's wire printer did:
+
+- **New stories as they are published.** The wires are read every 5 minutes.
+  Only stories that appear after the station started are printed, never a dump
+  of old news, and at most 4 an hour, to spare the paper.
+- **Bulletins.** On the real news wires, the bell told editors how big a story
+  was: 3 rings for URGENT, 5 for BULLETIN, 10 for FLASH. A feed does not say
+  how important a story is, so a story counts as big when two different wires
+  carry it at once, or its headline says BREAKING. It prints under `BULLETIN`
+  with 5 rings, and always, whatever the hourly limit.
+- **A time check on the hour.**
+- **A daily line test** at 9:00, the check operators ran from a test tape:
+  a line of RYRYRY, which works every part of the mechanism, THE QUICK BROWN
+  FOX JUMPED OVER THE LAZY DOG'S BACK 1234567890, which uses every letter and
+  figure, and `DE` (telegraph for "from") with the station's identity.
+
+Nothing prints overnight (`quiet_hours`, 10 PM to 7 AM), and stories held back
+then are dropped, so the morning does not start with a night's backlog.
+
+The first time it prints, the paper says THE STATION IS ON THE WIRE. PRESS CAR
+RET FOR THE MENU. A visitor can type a menu letter at any time. BREAK stops
+whatever is printing and brings the menu; where BREAK cannot be detected, CAR
+RET does.
+
+Settings are in `[idle]` in `config.toml`: when it starts, which wires it
+follows, the hourly limit, bulletins, the time check, the line test time and
+the quiet hours. `enabled = false` turns it off. The bulletin bell count is
+`bell.bulletin`.
+
 ## The bell
 
 The bell rings only when a visitor should look up. Short printouts such as the

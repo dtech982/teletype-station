@@ -65,6 +65,14 @@ def fetch_feed(url: str, timeout: float, user_agent: str, check=None) -> list[St
     return parse_feed(fetch(url, timeout, user_agent, check=check))
 
 
+def print_story(tty: Teletype, story: Story, max_summary_chars: int) -> None:
+    """A story as wire copy: the headline, then the summary indented."""
+    tty.paragraph(story.title)
+    if story.summary and story.summary != story.title:
+        tty.paragraph(trim(story.summary, max_summary_chars), indent="  ")
+    tty.newline()
+
+
 # Saved copies ----------------------------------------------------------
 
 def cache_file(cache_dir: str | Path, url: str) -> Path:
@@ -164,7 +172,4 @@ class NewsProgram(Program):
         return stories, now
 
     def story(self, tty: Teletype, story: Story) -> None:
-        tty.paragraph(story.title)
-        if story.summary and story.summary != story.title:
-            tty.paragraph(trim(story.summary, self.settings["max_summary_chars"]), indent="  ")
-        tty.newline()
+        print_story(tty, story, self.settings["max_summary_chars"])
