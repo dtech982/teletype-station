@@ -26,9 +26,14 @@ sender being told, so a blocked sender has no reason to try another way.
 
     POST /api/telex {"action": "join", "area", "key", "name", "place", ...}  (no login)
     POST /api/telex {"action": "whoami" | "profile" | "dial" | "enquiry" | "status"
-                     | "send" | "inbox" | "delivered", ...}
+                     | "send" | "inbox" | "delivered" | "leave", ...}
                     headers: X-Telex-Number: 9104271, Authorization: Bearer <station key>
-    POST /api/telex {"action": "remove", "number"}   (the exchange's owner: the STATION_TOKEN)
+    POST /api/telex {"action": "remove", "number"}
+                    (the exchange's owner only: Authorization: Bearer <EXCHANGE_OWNER_TOKEN>;
+                    with no such token set, no station can be removed by anyone else)
+
+"leave" takes a station off the network at its own request. Its number is
+retired, as with "remove": a new station never inherits someone's old number.
 
 A station's key is chosen by the station when it joins; the exchange keeps
 only its SHA-256. Only Store's get/set/delete/incr are used.
@@ -200,13 +205,20 @@ class Exchange:
 
     # Requests
 
-    def handle(self, data: dict, headers: dict, ip: str, owner_token: str) -> dict:
+    def handle(self, data: dict, headers: dict, ip: str, owner_token: str | None) -> dict:
+        """owner_token: the EXCHANGE_OWNER_TOKEN, which alone removes other
+        stations; None or empty switches that off."""
         action = data.get("action")
         if action == "join":
             return self.join(ip, data)
         if action == "remove":
+            if not owner_token:
+                raise JobError(403, "Removing stations is switched off at this exchange.")
+            if self.limiter.over("bad-login", ip, BAD_LOGIN):
+                raise JobError(429, "Too many failed logins from this address. Please wait a while.")
             supplied = headers.get("authorization", "").removeprefix("Bearer ").strip()
-            if not owner_token or not hmac.compare_digest(supplied.encode(), owner_token.encode()):
+            if not hmac.compare_digest(supplied.encode(), owner_token.encode()):
+                self.limiter.hit("bad-login", ip, BAD_LOGIN)
                 raise JobError(401, "Only the exchange's owner can remove a station.")
             return self.remove(data.get("number"))
         if self.limiter.over("bad-login", ip, BAD_LOGIN):
@@ -220,6 +232,8 @@ class Exchange:
             raise JobError(429, "Too many requests from this station. Please wait a while.")
         if action == "whoami":
             return self.public(me)
+        if action == "leave":
+            return self.remove(me["number"])
         if action == "profile":
             return self.profile(me, data)
         if action == "dial":

@@ -19,7 +19,7 @@ from ttystation.telex import Directory, Mailroom, TelexClient, TelexError, show_
 from ttystation.terminal import Teletype
 
 from .test_core import FakeLink, KeyboardLink
-from .test_relay import TOKEN, RelayServer, dead_url
+from .test_relay import OWNER, TOKEN, RelayServer, dead_url
 
 KEY_A, KEY_B, KEY_C = "a" * 24, "b" * 24, "c" * 24
 
@@ -156,10 +156,30 @@ class ExchangeTests(unittest.TestCase):
     def test_owner_removes_a_station(self):
         remove = {"action": "remove", "number": self.b["number"]}
         self.assertEqual(self.status(self.ex.handle, remove, {"authorization": "Bearer x"}, "ip", TOKEN), 401)
+        # A station's own key is no owner's token, and with no owner token set, no one removes.
+        self.assertEqual(self.status(self.ex.handle, remove, {"authorization": f"Bearer {KEY_A}"},
+                                     "ip", TOKEN), 401)
+        self.assertEqual(self.status(self.ex.handle, remove, {"authorization": "Bearer "}, "ip", None), 403)
+        self.assertEqual(self.status(self.ex.handle, remove, {"authorization": "Bearer "}, "ip", ""), 403)
         self.ex.handle(remove, {"authorization": f"Bearer {TOKEN}"}, "ip", TOKEN)
         self.assertEqual(self.status(self.act, self.b, KEY_B, action="whoami"), 401)
         self.assertEqual(self.send(self.a, KEY_A, self.b), {"signal": "NP"})
         self.assertEqual(self.act(self.a, KEY_A, action="enquiry", query="BOSTON")["stations"], [])
+
+    def test_a_station_leaves_with_its_own_key(self):
+        self.assertEqual(self.status(self.act, self.b, KEY_A, action="leave"), 401)  # not its key
+        self.assertEqual(self.act(self.b, KEY_B, action="leave"), {"ok": True, "removed": self.b["number"]})
+        self.assertEqual(self.status(self.act, self.b, KEY_B, action="whoami"), 401)
+        self.assertEqual(self.send(self.a, KEY_A, self.b), {"signal": "NP"})
+        self.assertTrue(self.ex.store.get(f"tty:telex:banned:{self.b['number']}"))  # retired
+        self.assertEqual(self.act(self.a, KEY_A, action="whoami")["number"], self.a["number"])
+
+    def test_guessing_the_owner_token_is_limited(self):
+        remove = {"action": "remove", "number": self.b["number"]}
+        for _ in range(20):
+            self.status(self.ex.handle, remove, {"authorization": "Bearer guess"}, "9.9.9.9", TOKEN)
+        self.assertEqual(self.status(self.ex.handle, remove, {"authorization": f"Bearer {TOKEN}"},
+                                     "9.9.9.9", TOKEN), 429)
 
     def test_text_rules(self):
         self.assertEqual(clean_message("\n hi;  there \n\nBYE~\n\n"), "HI THERE\n\nBYE")
@@ -182,7 +202,9 @@ class ClientTests(unittest.TestCase):
             b.delivered(1)
             self.assertEqual(a.inbox(0)["items"][0]["type"], "receipt")
             self.assertEqual(b.enquiry("SEATTLE")[0]["number"], a.number)
-            self.assertEqual(a.remove(b.number, TOKEN)["removed"], b.number)
+            with self.assertRaises(TelexError):  # the relay token is not the owner's token
+                a.remove(b.number, TOKEN)
+            self.assertEqual(a.remove(b.number, OWNER)["removed"], b.number)
             with self.assertRaises(TelexError) as caught:
                 b.whoami()
             self.assertEqual(caught.exception.status, 401)

@@ -16,7 +16,8 @@ import logging
 import re
 from pathlib import Path
 
-from .exchange import AREAS, clean_answerback, clean_text, normal_number
+from .exchange import (AREAS, MAX_ANSWERBACK, MAX_FIELD, clean_answerback, clean_text,
+                       default_answerback, normal_number)
 from .programs.telex import print_directory
 from .telex import (Directory, Mailroom, TelexClient, TelexError, exchange_url, profile_settings,
                     show_number)
@@ -181,7 +182,7 @@ class TelexSettings:
         actions = {"J": self.join, "W": self.who_may_send, "P": lambda: self.edit_list("approved"),
                    "B": lambda: self.edit_list("block"), "E": self.listing, "Q": self.quiet_hours,
                    "A": self.identity, "D": self.edit_directory, "O": self.on_off, "S": self.status,
-                   "X": self.remove_station}
+                   "X": self.leave_network}
         while True:
             tty.newline()
             if self.joined():
@@ -200,49 +201,48 @@ class TelexSettings:
             tty.line(f"  O  TELEX AT THIS STATION: {'ON' if t['enabled'] else 'OFF'}")
             if self.joined():
                 tty.line("  S  STATUS AT THE EXCHANGE")
-            if self.owner():
-                tty.line("  X  REMOVE A STATION FROM THE EXCHANGE (ITS OWNER ONLY)")
+            if self.joined():
+                tty.line("  X  LEAVE THE TELEX NETWORK")
             choice = (self.ask("CHOICE, OR CAR RET TO GO BACK: ") or "")[:1]
             if not choice:
                 return
             action = actions.get(choice)
             if action is None or (choice == "J" and self.joined()) or \
-                    (choice in "AS" and not self.joined()) or (choice == "X" and not self.owner()):
+                    (choice in "ASX" and not self.joined()):
                 tty.line("NOT UNDERSTOOD.")
                 continue
             action()
 
-    def owner(self) -> bool:
-        """Removing a station takes the exchange owner's token (relay.token)."""
-        return bool(self.config["relay"]["token"])
-
-    def remove_station(self) -> None:
+    def leave_network(self) -> None:
+        """Take this station off the network, with its own key. Other stations
+        are removed only by the exchange's owner, on the computer."""
         tty = self.tty
-        number = normal_number(self.ask("NUMBER OF THE STATION TO REMOVE: ") or "")
-        if number is None:
-            tty.line("A TELEX NUMBER IS 7 FIGURES, LIKE 910 4271.")
+        number = show_number(normal_number(self.t["number"]))
+        tty.paragraph(f"THIS TAKES {number} OFF THE TELEX NETWORK FOR GOOD. THE NUMBER IS RETIRED: "
+                      "NO STATION CAN HAVE IT AGAIN, THIS ONE INCLUDED. TELEXES WAITING FOR IT "
+                      "ARE LOST. THE STATION CAN JOIN AGAIN WITH A NEW NUMBER (J).")
+        typed = normal_number(self.ask(f"TO LEAVE, TYPE THE NUMBER, {number}: ") or "")
+        if typed != normal_number(self.t["number"]):
+            tty.line("NOT THE SAME NUMBER. NOTHING CHANGED.")
             return
-        answerback = None
-        if self.client is not None:
-            try:
-                found = self.client.status([number])
-                answerback = found.get(number, {}).get("answerback")
-            except TelexError:
-                pass
-        if answerback:
-            tty.line(answerback)
-        tty.paragraph("THE STATION IS TAKEN OFF THE EXCHANGE FOR GOOD: ITS NUMBER CANNOT BE USED "
-                      "AGAIN.")
-        if not (self.ask("REMOVE IT? TYPE YES OR NO: ") or "").startswith("Y"):
-            tty.line("NOTHING CHANGED.")
-            return
+        client = self.client or TelexClient.from_config({**self.config,
+                                                         "telex": {**self.t, "enabled": True}})
         try:
-            TelexClient(exchange_url(self.config)).remove(number, self.config["relay"]["token"])
+            client.leave()
         except TelexError as exc:
-            tty.paragraph(f"NOT REMOVED: {str(exc).upper()}")
-            return
-        log.warning("telex station %s removed from the exchange at the Teletype", number)
-        tty.line(f"{show_number(number)} IS REMOVED.")
+            if exc.status != 401:  # 401: the exchange no longer knows it, so it is gone already
+                tty.paragraph(f"STILL ON THE NETWORK: {str(exc).upper()}")
+                return
+        log.warning("telex station %s left the network at the Teletype", number)
+        tty.line(f"{number} HAS LEFT THE NETWORK.")
+        self.leave()
+
+    def leave(self) -> None:
+        """This station's number is gone from the exchange: forget it here too,
+        so the station stops calling the exchange with it and can join again."""
+        self.menu.save({("telex", "number"): "", ("telex", "key"): "", ("telex", "answerback"): ""})
+        self.switch(False)
+        self.tty.line("THIS STATION IS OFF THE TELEX NETWORK. TELEX IS OFF THE MENU.")
 
     # Applying changes
 
@@ -292,10 +292,12 @@ class TelexSettings:
             return
         name_now = self.t["name"] or self.config["station"]["name"]
         place_now = self.t["place"] or self.config["weather"]["place"]
-        name = self.ask(f"NAME FOR DIRECTORY ENQUIRY, OR CAR RET FOR {name_now}: ")
+        name = self.ask_field(f"NAME FOR DIRECTORY ENQUIRY (UP TO {MAX_FIELD}), "
+                              f"OR CAR RET FOR {name_now}: ", MAX_FIELD)
         if name is None:
             return
-        place = self.ask(f"PLACE, OR CAR RET FOR {place_now or 'NONE'}: ")
+        place = self.ask_field(f"PLACE (UP TO {MAX_FIELD}), OR CAR RET FOR "
+                               f"{place_now or 'NONE'}: ", MAX_FIELD)
         if place is None:
             return
         profile = {**profile_settings(self.config), "name": name or name_now,
@@ -414,29 +416,59 @@ class TelexSettings:
             return
         self.changed({("telex", "quiet_hours"): hours})
 
+    def ask_field(self, prompt: str, limit: int, figures: str = "") -> str | None:
+        """One name, place or answerback: what will be kept, "" to keep the old
+        one, None to give up. Too long is refused and asked again, never cut
+        short without a word. An answerback always starts with the figures."""
+        while True:
+            answer = self.ask(prompt)
+            if not answer:
+                return answer
+            text = clean_text(answer, 10_000)
+            if not text:
+                self.tty.line("NOTHING PRINTABLE IN THAT. TRY AGAIN, OR CAR RET TO KEEP IT.")
+                continue
+            if figures and not text.startswith(figures + " ") and text != figures:
+                text = f"{figures} {text}"
+            if len(text) <= limit:
+                return text
+            extra = f" WITH THE FIGURES ({text})" if figures else ""
+            self.tty.paragraph(f"THAT IS {len(text)} CHARACTERS{extra}; THE MOST IS {limit}. "
+                               "TRY A SHORTER ONE, OR CAR RET TO KEEP IT.")
+
     def identity(self) -> None:
         tty, t = self.tty, self.t
         number = normal_number(t["number"])
+        figures = number[3:]
+        name_now = t["name"] or self.config["station"]["name"]
+        place_now = t["place"] or self.config["weather"]["place"]
         tty.line(f"ANSWERBACK  {t['answerback']}")
-        tty.line(f"NAME        {t['name'] or self.config['station']['name']}")
-        tty.line(f"PLACE       {t['place'] or self.config['weather']['place'] or 'NONE'}")
+        tty.line(f"NAME        {name_now}")
+        tty.line(f"PLACE       {place_now or 'NONE'}")
         tty.line("TYPE A NEW ONE, OR CAR RET TO KEEP EACH.")
-        answerback = self.ask(f"ANSWERBACK (UP TO 20, STARTING {number[3:]}): ")
+        answerback = self.ask_field(f"ANSWERBACK (UP TO {MAX_ANSWERBACK} WITH THE FIGURES, "
+                                    f"STARTING {figures}): ", MAX_ANSWERBACK, figures)
         if answerback is None:
             return
-        name = self.ask("NAME: ")
+        name = self.ask_field(f"NAME (UP TO {MAX_FIELD}): ", MAX_FIELD)
         if name is None:
             return
-        place = self.ask("PLACE: ")
+        place = self.ask_field(f"PLACE (UP TO {MAX_FIELD}): ", MAX_FIELD)
         if place is None:
             return
+        if not answerback and (name or place):
+            # The answerback was made from the old name: offer one from the new.
+            fresh = default_answerback(number, name or name_now, place or place_now)
+            if fresh != t["answerback"] and (self.ask(
+                    f"ANSWERBACK FROM THE NEW NAME: {fresh}? TYPE YES OR NO: ") or "").startswith("Y"):
+                answerback = fresh
         updates = {}
         if answerback:
             updates[("telex", "answerback")] = clean_answerback(answerback, number)
         if name:
-            updates[("telex", "name")] = clean_text(name, 40)
+            updates[("telex", "name")] = name
         if place:
-            updates[("telex", "place")] = clean_text(place, 40)
+            updates[("telex", "place")] = place
         if not updates:
             tty.line("NOTHING CHANGED.")
             return

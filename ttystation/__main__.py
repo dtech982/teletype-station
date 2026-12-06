@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import argparse
 import logging
+import os
 import sys
 from pathlib import Path
 
@@ -153,12 +154,30 @@ def _telex(args: argparse.Namespace) -> int:
     try:
         if args.action == "join":
             if t["number"] and t["key"]:
-                print(f"This station is already on the telex network as {t['number']}.\n"
-                      "To start again with a new number, empty number and key in [telex] in config.toml.")
-                return 1
+                client = TelexClient.from_config({**config, "telex": {**t, "enabled": True}})
+                try:
+                    gone = client is None  # a number that is not a telex number at all
+                    if client is not None:
+                        client.whoami()
+                except TelexError as exc:
+                    gone = exc.status in (401, 404)  # the exchange no longer knows this number
+                    if not gone:
+                        raise
+                if not gone:
+                    print(f"This station is already on the telex network as {t['number']}.\n"
+                          "To start again with a new number: ttystation telex leave, then join.")
+                    return 1
+                print(f"{t['number']} is no longer on the exchange. Joining with a new number.")
             if found is None:
                 print(f"No settings found at {path}. Run ttystation setup first.")
                 return 1
+            from .exchange import MAX_ANSWERBACK, MAX_FIELD, clean_text
+            for label, value, limit in (("--name", args.name, MAX_FIELD), ("--place", args.place, MAX_FIELD),
+                                        ("--answerback", args.answerback, MAX_ANSWERBACK - 5)):
+                if value and len(clean_text(value, 10_000)) > limit:
+                    extra = " (the station's 4 figures and a space go in front)" if label == "--answerback" else ""
+                    print(f"{label} is too long: at most {limit} characters{extra}.")
+                    return 1
             area = args.area
             if area is None:
                 print("Telex area codes:")
@@ -186,16 +205,42 @@ def _telex(args: argparse.Namespace) -> int:
                   "Keep the key out of git and do not share it.\n"
                   "Restart the station: TELEX is now on its menu.")
             return 0
+        if args.action == "leave":
+            client = TelexClient.from_config({**config, "telex": {**t, "enabled": True}})
+            if client is None or found is None:
+                print("This station is not on the telex network.")
+                return 1
+            number = show_number(normal_number(t["number"]))
+            print(f"This takes {number} off the telex network for good. The number is retired:\n"
+                  "no station can have it again, this one included. Telexes waiting for it are lost.")
+            if input(f"To leave, type the number ({number}): ").replace(" ", "") != normal_number(t["number"]):
+                print("Not the same number. Nothing changed.")
+                return 1
+            try:
+                client.leave()
+            except TelexError as exc:
+                if exc.status != 401:  # 401: the exchange no longer knows it
+                    raise
+            found.write_text(update_toml(found.read_text(), {
+                ("telex", "number"): "", ("telex", "key"): "", ("telex", "answerback"): ""}))
+            print(f"{number} has left the network, and is cleared from {found}.\n"
+                  "Join again with a new number: ttystation telex join")
+            return 0
         if args.action == "remove":
             number = normal_number(" ".join(rest))
             if not number:
                 print("Which number? For example: ttystation telex remove 910 4271")
                 return 1
-            token = config["relay"]["token"]
-            if not token:
-                print("Removing a station needs the exchange owner's token (relay.token).")
+            if normal_number(t["number"] or "") == number:
+                print("That is this station's own number: use ttystation telex leave.")
                 return 1
-            TelexClient(url).remove(number, token)
+            import getpass
+            token = os.environ.get("EXCHANGE_OWNER_TOKEN") or \
+                getpass.getpass("Exchange owner token (EXCHANGE_OWNER_TOKEN in Vercel; not shown): ")
+            if not token.strip():
+                print("Removing another station needs the exchange owner's token.")
+                return 1
+            TelexClient(url).remove(number, token.strip())
             print(f"{show_number(number)} was removed from the telex network for good.")
             return 0
         if args.action in ("directory", "note"):
@@ -302,14 +347,16 @@ def _parser() -> argparse.ArgumentParser:
     sub.add_parser("ports", help="list serial ports on this computer")
 
     telex = sub.add_parser("telex", help="the telex network between stations: join, status, "
-                                          "enquiry, directory, note")
-    telex.add_argument("action", choices=["join", "status", "enquiry", "directory", "note", "remove"])
+                                          "enquiry, directory, note, leave")
+    telex.add_argument("action", choices=["join", "status", "enquiry", "directory", "note", "leave",
+                                           "remove"])
     telex.add_argument("words", nargs="*", help="enquiry: name or place; note: number and note; "
-                                                "remove (exchange owner only): number")
+                                                "remove (the exchange's owner only, with "
+                                                "EXCHANGE_OWNER_TOKEN): another station's number")
     telex.add_argument("--area", help="for join: the area code, e.g. 910")
     telex.add_argument("--name", help="for join: the name directory enquiry finds")
     telex.add_argument("--place", help="for join: e.g. 'SAN JOSE, CALIF.'")
-    telex.add_argument("--answerback", help="for join: up to 20 characters; default from the name")
+    telex.add_argument("--answerback", help="for join: up to 15 characters (the 4 figures go in front); default from the name")
     telex.add_argument("--config", help="path to config.toml")
 
     update = sub.add_parser("update", help="install the latest version from GitHub")

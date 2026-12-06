@@ -11,7 +11,7 @@ from ttystation.config import load_config
 from ttystation.programs import build_menu, load_programs
 from ttystation.settings import quiet_hours_text
 from ttystation.station import Station
-from ttystation.telex import Directory, Mailroom, TelexError
+from ttystation.telex import Directory, Mailroom, TelexError, show_number
 from ttystation.terminal import Teletype
 
 from .test_core import KeyboardLink
@@ -138,6 +138,42 @@ class SettingsTests(unittest.TestCase):
         self.assertEqual(self.saved()["telex"]["answerback"], "1234 WHITE HOUSE")
         self.assertEqual(self.tty.answerback, "1234 WHITE HOUSE")  # WRU answers with it
 
+    def test_too_long_is_refused_never_cut(self):
+        long_name = "THE GRAND MUSEUM OF TELEGRAPHY AND TELEPRINTERS"  # 47
+        self.make(["TTY1", "T", "A", "WHITE HOUSE WEST WING", "WHITE HOUSE",  # 26 with the figures
+                   long_name, "TELEPRINTER MUSEUM", "", "", ""]).operator("SETTINGS")
+        out = self.out()
+        self.assertIn("ANSWERBACK (UP TO 20 WITH THE FIGURES, STARTING 1234):", out)
+        self.assertIn("NAME (UP TO 40):", out)
+        self.assertIn("THAT IS 26 CHARACTERS WITH THE FIGURES (1234 WHITE HOUSE WEST WING);", out)
+        self.assertIn("THAT IS 47 CHARACTERS; THE MOST IS 40.", out)
+        telex = self.saved()["telex"]
+        self.assertEqual((telex["answerback"], telex["name"]), ("1234 WHITE HOUSE", "TELEPRINTER MUSEUM"))
+        self.assertEqual(self.exchange.profiles[-1]["name"], "TELEPRINTER MUSEUM")
+
+    def test_a_new_name_offers_a_new_answerback(self):
+        self.make(["TTY1", "T", "A", "", "MUSEUM OF FLIGHT", "", "YES", "", ""]).operator("SETTINGS")
+        self.assertIn("ANSWERBACK FROM THE NEW NAME: 1234 MUSEUM SAN?", self.out())
+        telex = self.saved()["telex"]
+        self.assertEqual((telex["name"], telex["answerback"]), ("MUSEUM OF FLIGHT", "1234 MUSEUM SAN"))
+        self.assertEqual(self.tty.answerback, "1234 MUSEUM SAN")
+
+    def test_a_new_name_can_keep_the_answerback(self):
+        self.make(["TTY1", "T", "A", "", "MUSEUM OF FLIGHT", "", "NO", "", ""]).operator("SETTINGS")
+        telex = self.saved()["telex"]
+        self.assertEqual((telex["name"], telex["answerback"]), ("MUSEUM OF FLIGHT", "1234 WORKSHOP BOS"))
+
+    def test_the_computer_refuses_a_name_too_long_before_joining(self):
+        import contextlib, io
+        from ttystation.__main__ import main
+        folder = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        path = folder / "config.toml"
+        path.write_text("[telex]\n")
+        with contextlib.redirect_stdout(io.StringIO()) as said:
+            code = main(["telex", "join", "--area", "910", "--name", "X" * 41, "--config", str(path)])
+        self.assertEqual(code, 1)
+        self.assertIn("--name is too long: at most 40 characters", said.getvalue())
+
     def test_directory_notes_are_in_settings(self):
         station = self.make(["TTY1", "T", "D", "N", "910 4271", "AUNT RUTH", "", ""])
         self.services["telex_directory"].met("9104271", "4271 MUSEUM SEA")
@@ -185,6 +221,75 @@ class SettingsTests(unittest.TestCase):
             self.assertIn("X", self.keys())
             self.assertIn(f"THIS STATION IS NOW TELEX {telex['number']}", self.out())
             station.mail.stop()
+
+    def test_leaving_the_network_at_the_teletype(self):
+        from ttystation.telex import TelexClient
+        from .test_relay import TOKEN
+        with RelayServer() as server:
+            me = TelexClient(server.url)
+            record = me.join("910", {"name": "DESKTOP"})
+            # A relay token gives no power over other stations: X is only "leave".
+            text = (f'[station]\noperator_code = "tty1"\n[relay]\ntoken = "{TOKEN}"\n'
+                    f'[telex]\nurl = "{server.url}"\nnumber = "{record["number"]}"\n'
+                    f'key = "{me.key}"\nanswerback = "{record["answerback"]}"\n')
+            self.make(["TTY1", "T", "X", "910 9999", "", ""], text=text, joined=False).operator("SETTINGS")
+            self.assertIn("X  LEAVE THE TELEX NETWORK", self.out())
+            self.assertNotIn("REMOVE A STATION", self.out())
+            self.assertIn("NOT THE SAME NUMBER. NOTHING CHANGED.", self.out())
+            self.assertEqual(me.whoami()["number"], record["number"])  # still on
+
+            station = self.make(["TTY1", "T", "X", record["number"], "", ""], text=text, joined=False)
+            station.operator("SETTINGS")
+            out = self.out()
+            self.assertIn("RETIRED: NO STATION CAN HAVE IT AGAIN", out)
+            self.assertIn("HAS LEFT THE NETWORK", out)
+            self.assertIn("THIS STATION IS OFF THE TELEX NETWORK", out)
+            self.assertIn("TELEX SETTINGS  NOT ON THE NETWORK", out)  # and J offers a new number
+            telex = self.saved()["telex"]
+            self.assertEqual((telex["number"], telex["key"], telex["answerback"]), ("", "", ""))
+            self.assertNotIn("X", self.keys())
+            self.assertIsNone(station.mail)
+            with self.assertRaises(TelexError):
+                me.whoami()
+
+    def test_leave_and_join_again_on_the_computer(self):
+        import contextlib, io
+        from unittest import mock
+        from ttystation.__main__ import main
+        from ttystation.telex import TelexClient
+        from .test_relay import OWNER, TOKEN
+        with RelayServer() as server:
+            folder = Path(self.enterContext(tempfile.TemporaryDirectory()))
+            path = folder / "config.toml"
+            me, other = TelexClient(server.url), TelexClient(server.url)
+            record = me.join("910", {"name": "DESKTOP"})
+            other.join("710", {"name": "SOMEONE ELSE"})
+            path.write_text(f'[relay]\ntoken = "{TOKEN}"\n[telex]\nurl = "{server.url}"\n'
+                            f'number = "{record["number"]}"\nkey = "{me.key}"\n')
+            run = lambda *a: main(["telex", *a, "--config", str(path)])
+            with contextlib.redirect_stdout(io.StringIO()) as said:
+                self.assertEqual(run("join", "--area", "910"), 1)  # still on the network
+                # The relay token removes no one; the owner's own token does.
+                with mock.patch("getpass.getpass", return_value=TOKEN):
+                    self.assertEqual(run("remove", other.number), 1)
+                self.assertEqual(other.whoami()["number"], other.number)
+                with mock.patch("getpass.getpass", return_value=OWNER):
+                    self.assertEqual(run("remove", other.number), 0)
+                with mock.patch("builtins.input", return_value=show_number(record["number"])):
+                    self.assertEqual(run("leave"), 0)
+                self.assertEqual(tomllib.loads(path.read_text())["telex"]["number"], "")
+                path.write_text(path.read_text().replace('number = ""',
+                                                         f'number = "{record["number"]}"', 1)
+                                .replace('key = ""', f'key = "{me.key}"', 1))  # an old copy
+                self.assertEqual(run("join", "--area", "910"), 0)
+            said = said.getvalue()
+            self.assertIn("was removed from the telex network", said)
+            self.assertIn("has left the network", said)
+            self.assertIn("is no longer on the exchange", said)
+            with self.assertRaises(TelexError):
+                other.whoami()
+            fresh = tomllib.loads(path.read_text())["telex"]
+            self.assertNotEqual(fresh["number"].replace(" ", ""), record["number"])
 
     def test_update_and_longphoto_inside_settings(self):
         station = self.make(["TTY1", "C", ""])

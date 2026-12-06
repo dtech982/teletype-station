@@ -15,6 +15,7 @@ from ttystation.relay_server import Relay, UpstashStore, client_ip, dev_server, 
 from ttystation.terminal import Teletype
 
 TOKEN = "test-token"
+OWNER = "test-owner"  # the exchange owner's token: a separate secret
 
 
 class Clock:
@@ -208,7 +209,7 @@ class HandleTests(unittest.TestCase):
 
 class RelayServer:
     def __enter__(self):
-        self.server = dev_server(0, TOKEN)
+        self.server = dev_server(0, TOKEN, owner_token=OWNER)
         self.port = self.server.server_address[1]
         self.url = f"http://127.0.0.1:{self.port}"
         threading.Thread(target=self.server.serve_forever, daemon=True).start()

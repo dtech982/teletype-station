@@ -144,8 +144,8 @@ What each entry does:
   joining the network, who may send, the approved and block lists (with BLOCK
   THE LAST SENDER), listing, quiet hours, the answerback, name and place,
   directory notes and removals, telex on or off, and the station's status at
-  the exchange. A station with a relay token can also remove a station from
-  the network as its owner.
+  the exchange. X leaves the network: this station's own number only (see
+  [Leaving the network](#leaving-the-network)).
 - **ALL SETTINGS** goes through `config.toml` section by section. Each setting
   prints its explanation from `config.example.toml`. A new value is checked
   before it is saved: numbers must be in range, choices must be on the list,
@@ -432,6 +432,12 @@ figures, such as `4271 MUSEUM SEA`. Dialing a number prints the far station's
 answerback before anything is typed, so the sender knows they have the right
 machine; the station also answers WRU with it.
 
+The operator can change the answerback, the name (up to 40 characters, found
+by directory enquiry) and the place (up to 40) at any time: SETTINGS, T, A. A
+value that is too long is refused and asked for again, never cut short. After
+a new name, the station offers an answerback made from it. Names need not be
+unique; the number and the answerback's figures are what identify a station.
+
 | Area code | Region |
 |---|---|
 | 710 / 810 / 910 | North America: east / central / west |
@@ -520,10 +526,32 @@ ttystation telex status                  # this station's number and settings, a
 ttystation telex enquiry SEATTLE         # directory enquiry
 ttystation telex directory               # this station's own directory
 ttystation telex note 910 4271 AUNT RUTH # a note in it
+ttystation telex leave                   # take this station off the network
 ```
 
-**The exchange's owner** (whoever runs the Vercel project) can take a station
-off the network for good, using the relay token: `ttystation telex remove 910 4271`.
+### Leaving the network
+
+A station can always leave the network: SETTINGS, T, X at the Teletype, or
+`ttystation telex leave` on the computer. It proves who it is with its own
+station key, and the number must be typed again to confirm. The number is then
+retired for good, so nobody else can ever have it, and telexes still waiting
+for it are lost. The number and key are cleared from `config.toml`, and the
+station can join again with a new number.
+
+**Removing another station** is for the exchange's owner only, to deal with
+abuse. It is done on the computer, never at a Teletype, and it uses its own
+secret, `EXCHANGE_OWNER_TOKEN`. That is not the relay token, so giving someone
+the relay token for photos never lets them remove stations:
+
+```
+ttystation telex remove 910 4271         # asks for EXCHANGE_OWNER_TOKEN, without showing it
+```
+
+With no `EXCHANGE_OWNER_TOKEN` set in Vercel, nobody can remove another
+station. To set it, add `EXCHANGE_OWNER_TOKEN` in Vercel (Settings,
+Environment Variables) with a long random value, different from
+`STATION_TOKEN`, and redeploy. Keep it in a password manager, not in
+`config.toml`.
 
 The exchange is `/api/telex` on the same site as the photo relay
 (`ttystation/exchange.py`), using the same Upstash storage: nothing more to set
@@ -531,7 +559,7 @@ up. To try it without Vercel, run the local relay and two simulated stations,
 each with its own folder (the directory file is kept next to `config.toml`):
 
 ```
-python -m ttystation.relay_server --port 3000 --token TEST
+python -m ttystation.relay_server --port 3000 --token TEST --owner-token OWNERTEST
 # a/config.toml and b/config.toml, each with: [telex] url = "http://localhost:3000"
 ttystation telex join --area 910 --config a/config.toml
 ttystation telex join --area 710 --config b/config.toml

@@ -127,7 +127,12 @@ class TelexClient:
     def delivered(self, number: int, receipt: bool = True) -> None:
         self.call({"action": "delivered", "number": number, "receipt": receipt})
 
+    def leave(self) -> dict:
+        """Take this station off the network for good; its number is retired."""
+        return self.call({"action": "leave"})
+
     def remove(self, number: str, owner_token: str) -> dict:
+        """The exchange's owner only (EXCHANGE_OWNER_TOKEN): take any station off."""
         return self.call({"action": "remove", "number": number}, token=owner_token)
 
 

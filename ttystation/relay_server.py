@@ -236,8 +236,11 @@ ROUTES = {"/api/info": "info", "/api/jobs": "jobs", "/api/stop": "stop", "/api/s
 
 
 def handle(relay: Relay | None, station_token: str | None, method: str, path: str,
-           headers: dict, body: bytes, ip: str) -> tuple[int, dict]:
-    """One request, independent of the HTTP server. Returns (status, JSON body)."""
+           headers: dict, body: bytes, ip: str, owner_token: str | None = None) -> tuple[int, dict]:
+    """One request, independent of the HTTP server. Returns (status, JSON body).
+    station_token lets stations use the photo relay; owner_token (a separate
+    secret) is the only thing that removes another station from the telex
+    exchange, so sharing the relay never shares that."""
     parts = urlsplit(path)
     route = ROUTES.get(parts.path.rstrip("/"))
     if route is None:
@@ -266,7 +269,7 @@ def handle(relay: Relay | None, station_token: str | None, method: str, path: st
             return 200, relay.stop(ip, data.get("code"))
         if route == "telex" and method == "POST":  # the telex exchange between stations
             from .exchange import Exchange
-            return 200, Exchange(relay.store, relay.clock).handle(data, headers, ip, station_token)
+            return 200, Exchange(relay.store, relay.clock).handle(data, headers, ip, owner_token)
         if route == "station" and method == "POST":
             supplied = headers.get("authorization", "").removeprefix("Bearer ").strip()
             if not hmac.compare_digest(supplied.encode(), station_token.encode()):
@@ -294,13 +297,15 @@ class RelayHandler(BaseHTTPRequestHandler):
 
     relay: Relay | None = None
     station_token: str | None = None
+    owner_token: str | None = None
 
     def _respond(self, method: str) -> None:
-        relay, token = self.relay, self.station_token
+        relay, token, owner = self.relay, self.station_token, self.owner_token
         if relay is None:
             store = store_from_env()
             relay = Relay(store) if store else None
             token = os.environ.get("STATION_TOKEN")
+            owner = os.environ.get("EXCHANGE_OWNER_TOKEN")
         length = int(self.headers.get("content-length") or 0)
         if length > MAX_BODY:
             status, reply = 413, {"error": "Request too large."}
@@ -308,7 +313,7 @@ class RelayHandler(BaseHTTPRequestHandler):
             body = self.rfile.read(length) if length else b""
             headers = {k.lower(): v for k, v in self.headers.items()}
             ip = client_ip(headers, self.client_address[0] if self.client_address else "unknown")
-            status, reply = handle(relay, token, method, self.path, headers, body, ip)
+            status, reply = handle(relay, token, method, self.path, headers, body, ip, owner)
         data = json.dumps(reply).encode()
         self.send_response(status)
         self.send_header("Content-Type", "application/json")
@@ -329,7 +334,7 @@ class RelayHandler(BaseHTTPRequestHandler):
 
 # ── Local copy of the hosted site, for testing ───────────────────────────────
 
-def dev_server(port: int, token: str, host: str = "127.0.0.1"):
+def dev_server(port: int, token: str, host: str = "127.0.0.1", owner_token: str | None = None):
     """The page plus the relay API with in-memory storage, like the Vercel
     deployment. Returns the server; call serve_forever() on it."""
     from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
@@ -360,6 +365,7 @@ def dev_server(port: int, token: str, host: str = "127.0.0.1"):
 
     DevHandler.relay = relay
     DevHandler.station_token = token
+    DevHandler.owner_token = owner_token
     return ThreadingHTTPServer((host, port), DevHandler)
 
 
@@ -368,8 +374,10 @@ def main() -> None:
     parser = argparse.ArgumentParser(description="Local copy of the hosted page and relay, for testing.")
     parser.add_argument("--port", type=int, default=3000)
     parser.add_argument("--token", required=True, help="station token the station must send")
+    parser.add_argument("--owner-token", help="lets the exchange's owner remove telex stations "
+                                              "(default: no one can)")
     args = parser.parse_args()
-    server = dev_server(args.port, args.token)
+    server = dev_server(args.port, args.token, owner_token=args.owner_token)
     print(f"relay test server on http://localhost:{args.port}  (Ctrl+C to stop)")
     try:
         server.serve_forever()
