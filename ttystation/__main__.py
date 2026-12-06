@@ -138,6 +138,109 @@ def _update(args: argparse.Namespace) -> int:
     return 0
 
 
+def _telex(args: argparse.Namespace) -> int:
+    """ttystation telex join|status|enquiry|directory|note|remove."""
+    from .config import default_config_path
+    from .telex import AREAS, Directory, TelexClient, TelexError, exchange_url, show_number
+    from .exchange import normal_number
+    from .programs.telex import directory_line
+    from .tomledit import update_toml
+    path = Path(args.config) if args.config else default_config_path()
+    config, found = load_config(str(path) if path.is_file() else None)
+    t = config["telex"]
+    url = exchange_url(config)
+    rest = args.words
+    try:
+        if args.action == "join":
+            if t["number"] and t["key"]:
+                print(f"This station is already on the telex network as {t['number']}.\n"
+                      "To start again with a new number, empty number and key in [telex] in config.toml.")
+                return 1
+            if found is None:
+                print(f"No settings found at {path}. Run ttystation setup first.")
+                return 1
+            area = args.area
+            if area is None:
+                print("Telex area codes:")
+                for code, region in AREAS.items():
+                    print(f"  {code}  {region}")
+                try:
+                    area = input("Area code for this station: ").strip()
+                except EOFError:
+                    area = ""
+            if area not in AREAS:
+                print(f"Choose one of the area codes: {', '.join(AREAS)}")
+                return 1
+            profile = {"name": args.name or t["name"] or config["station"]["name"],
+                       "place": args.place or t["place"] or config["weather"]["place"],
+                       "answerback": args.answerback or "", "listed": t["listed"],
+                       "accept": t["accept"], "approved": t["approved"], "block": t["block"]}
+            record = TelexClient(url).join(area, profile)
+            number = show_number(record["number"])
+            found.write_text(update_toml(found.read_text(), {
+                ("telex", "number"): number, ("telex", "key"): record["key"],
+                ("telex", "answerback"): record["answerback"]}))
+            print(f"This station is telex {number}, answerback {record['answerback']}, "
+                  f"on the exchange at {url}.\n"
+                  f"Number, answerback and secret key were saved in {found}. "
+                  "Keep the key out of git and do not share it.\n"
+                  "Restart the station: TELEX is now on its menu.")
+            return 0
+        if args.action == "remove":
+            number = normal_number(" ".join(rest))
+            if not number:
+                print("Which number? For example: ttystation telex remove 910 4271")
+                return 1
+            token = config["relay"]["token"]
+            if not token:
+                print("Removing a station needs the exchange owner's token (relay.token).")
+                return 1
+            TelexClient(url).remove(number, token)
+            print(f"{show_number(number)} was removed from the telex network for good.")
+            return 0
+        if args.action in ("directory", "note"):
+            directory = Directory.for_config(config)
+            if args.action == "note":
+                number = normal_number(" ".join(rest[:2])) or normal_number(rest[0] if rest else "")
+                words = rest[2:] if normal_number(" ".join(rest[:2])) else rest[1:]
+                if not number:
+                    print('Which number? For example: ttystation telex note 910 4271 "AUNT RUTH"')
+                    return 1
+                if not directory.note(number, " ".join(words).upper()[:30]):
+                    print(f"{show_number(number)} is not in this station's directory.")
+                    return 1
+                print(f"Note saved for {show_number(number)}.")
+                return 0
+            entries = directory.listing()
+            print(f"{len(entries)} station(s) in this station's directory ({directory.path}):")
+            for number, entry in entries:
+                print("  " + directory_line(number, entry, None))
+            return 0
+        client = TelexClient.from_config(config)
+        if client is None:
+            print("This station is not on the telex network. Join with: ttystation telex join")
+            return 1
+        if args.action == "status":
+            me = client.whoami()
+            print(f"Telex {show_number(me['number'])}, answerback {me['answerback']}, on {url}.\n"
+                  f"Name {me['name']}, place {me['place'] or '-'}; "
+                  f"{'listed' if me['listed'] else 'unlisted'}; accepts: {me['accept']}.")
+            return 0
+        if args.action == "enquiry":
+            if not rest:
+                print("Look for what? For example: ttystation telex enquiry MUSEUM")
+                return 1
+            stations = client.enquiry(" ".join(rest))
+            print(f"{len(stations)} listed station(s) match:")
+            for st in stations:
+                print(f"  {show_number(st['number'])}  {st['answerback']:<20}  "
+                      f"{st['name']}, {st['place']}  [{st['state']}]")
+            return 0
+    except TelexError as exc:
+        print(f"Telex: {exc}")
+        return 1
+    return 1
+
 def _service(args: argparse.Namespace) -> int:
     from . import service
     from .config import default_config_path
@@ -198,6 +301,17 @@ def _parser() -> argparse.ArgumentParser:
 
     sub.add_parser("ports", help="list serial ports on this computer")
 
+    telex = sub.add_parser("telex", help="the telex network between stations: join, status, "
+                                          "enquiry, directory, note")
+    telex.add_argument("action", choices=["join", "status", "enquiry", "directory", "note", "remove"])
+    telex.add_argument("words", nargs="*", help="enquiry: name or place; note: number and note; "
+                                                "remove (exchange owner only): number")
+    telex.add_argument("--area", help="for join: the area code, e.g. 910")
+    telex.add_argument("--name", help="for join: the name directory enquiry finds")
+    telex.add_argument("--place", help="for join: e.g. 'SAN JOSE, CALIF.'")
+    telex.add_argument("--answerback", help="for join: up to 20 characters; default from the name")
+    telex.add_argument("--config", help="path to config.toml")
+
     update = sub.add_parser("update", help="install the latest version from GitHub")
     update.add_argument("--yes", action="store_true", help="do not ask before installing")
     return parser
@@ -238,6 +352,8 @@ def main(argv: list[str] | None = None) -> int:
         return _setup(args)
     if args.command == "update":
         return _update(args)
+    if args.command == "telex":
+        return _telex(args)
     if args.command == "service":
         return _service(args)
 
@@ -264,6 +380,13 @@ def main(argv: list[str] | None = None) -> int:
             from .station import Station
             from .update import RestartRequested, restart
             services = _start_web(config, args)
+            from .telex import Directory, Mailroom, TelexClient
+            telex = TelexClient.from_config(config)
+            mail = None
+            if telex is not None:
+                services["telex"] = telex
+                services["telex_directory"] = Directory.for_config(config)
+                mail = Mailroom(config, telex, services["telex_directory"])
             # For DOCTOR typed at the menu: what the running station has set up.
             config["runtime"] = {"config_path": path, "photo_url": services.get("url")}
             programs = load_programs(config, services)
@@ -273,7 +396,8 @@ def main(argv: list[str] | None = None) -> int:
                 from .idle import IdleMode
                 idle = IdleMode(config)
             try:
-                Station(tty, config, programs, build_menu(config, programs), idle=idle).run()
+                Station(tty, config, programs, build_menu(config, programs), idle=idle, mail=mail,
+                        services=services).run()
             except RestartRequested:
                 logging.getLogger(__name__).info("restarting after an update")
                 tty.close()

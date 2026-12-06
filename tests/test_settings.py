@@ -1,0 +1,205 @@
+"""SETTINGS at the Teletype: behind the operator code, and saved to config.toml."""
+
+import tempfile
+import tomllib
+import unittest
+from functools import partial
+from pathlib import Path
+
+from ttystation.baudot import BaudotCodec
+from ttystation.config import load_config
+from ttystation.programs import build_menu, load_programs
+from ttystation.settings import quiet_hours_text
+from ttystation.station import Station
+from ttystation.telex import Directory, Mailroom, TelexError
+from ttystation.terminal import Teletype
+
+from .test_core import KeyboardLink
+from .test_relay import RelayServer
+
+JOINED = '''[station]
+operator_code = "tty1"
+[telex]
+number = "710 1234"
+key = "kkkkkkkkkkkkkkkkkkkkkkkk"
+answerback = "1234 WORKSHOP BOS"
+'''
+
+
+class FakeExchange:
+    number, answerback = "7101234", "1234 WORKSHOP BOS"
+
+    def __init__(self, fail=False):
+        self.profiles = []
+        self.fail = fail
+
+    def profile(self, settings):
+        if self.fail:
+            raise TelexError("the exchange could not be reached")
+        self.profiles.append(settings)
+        return {"answerback": self.answerback}
+
+    def status(self, numbers):
+        return {n: {"answerback": "4271 MUSEUM SEA", "state": "online"} for n in numbers if n == "9104271"}
+
+    def inbox(self, after, absent=False):
+        return {"latest": 0, "items": []}
+
+    def whoami(self):
+        return {"number": self.number, "answerback": self.answerback, "name": "WORKSHOP", "place": "",
+                "listed": True, "accept": "open", "approved": [], "block": []}
+
+
+class SettingsTests(unittest.TestCase):
+    def make(self, typed, text=JOINED, joined=True, fail=False):
+        folder = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        self.path = folder / "config.toml"
+        self.path.write_text(text)
+        self.config, _ = load_config(str(self.path))
+        self.config["runtime"] = {"config_path": self.path}
+        self.exchange = FakeExchange(fail)
+        self.services = {}
+        self.mail = None
+        if joined:
+            self.services["telex"] = self.exchange
+            self.services["telex_directory"] = Directory(folder / "dir.json")
+            self.mail = Mailroom(self.config, self.exchange, self.services["telex_directory"])
+        programs = load_programs(self.config, self.services)
+        self.link = KeyboardLink(typed)
+        self.tty = Teletype(self.link, partial(BaudotCodec))
+        self.station = Station(self.tty, self.config, programs, build_menu(self.config, programs),
+                               mail=self.mail, services=self.services)
+        return self.station
+
+    def out(self):
+        return BaudotCodec().decode(bytes(self.link.sent))
+
+    def saved(self):
+        return tomllib.loads(self.path.read_text())
+
+    def keys(self):
+        return [e.key for e in self.station.entries]
+
+    def test_locked_without_a_code(self):
+        self.make(["X"], text="").operator("SETTINGS")
+        self.assertIn("SETTINGS ARE LOCKED UNTIL AN OPERATOR CODE IS SET ON THE", self.out())
+        self.assertNotIn("TELEX SETTINGS", self.out())
+
+    def test_code_is_typed_over_a_blot(self):
+        self.make(["TTY1", ""]).operator("SETTINGS")
+        out = self.out()
+        self.assertIn("OPERATOR CODE: MMMMMMMMMMMM\r               WWWWWWWWWWWW\r", out)
+        self.assertIn("SETTINGS\r\n  T  TELEX", out)
+        self.assertIn("LEFT SETTINGS.", out)
+
+    def test_wrong_codes_lock_it_for_a_while(self):
+        station = self.make(["A", "B", "C", "TTY1"])
+        for _ in range(3):
+            station.operator("SETTINGS")
+        station.operator("SETTINGS")  # the right code, but too late
+        out = self.out()
+        self.assertEqual(out.count("NOT UNDERSTOOD."), 2)
+        self.assertEqual(out.count("TOO MANY WRONG CODES"), 2)
+        self.assertNotIn("LEFT SETTINGS", out)
+
+    def test_who_may_send_and_quiet_hours(self):
+        self.make(["TTY1", "T", "W", "A", "Q", "2200-0700", "", ""]).operator("SETTINGS")
+        telex = self.saved()["telex"]
+        self.assertEqual((telex["accept"], telex["quiet_hours"]), ("approved", "22:00-07:00"))
+        self.assertEqual(self.exchange.profiles[-1]["accept"], "approved")  # told at once
+        self.assertEqual(self.mail.quiet, (1320, 420))  # the mailroom took it up
+        self.assertIn("WHO MAY SEND: APPROVED LIST ONLY", self.out())
+
+    def test_block_the_last_sender(self):
+        station = self.make(["TTY1", "T", "B", "L", "", "", ""])
+        self.mail.last_sender = ("3105555", "5555 PEST LON")
+        self.config["telex"]["approved"] = ["310 5555"]
+        station.operator("SETTINGS")
+        self.assertIn("LAST SENDER: 310 5555  5555 PEST LON", self.out())
+        telex = self.saved()["telex"]
+        self.assertEqual((telex["block"], telex["approved"]), (["310 5555"], []))
+        self.assertEqual(self.mail.block, {"3105555"})
+
+    def test_approve_checks_the_number(self):
+        self.make(["TTY1", "T", "P", "A", "3100000", "A", "910 4271", "R", "910 4271", "", "", ""]) \
+            .operator("SETTINGS")
+        out = self.out()
+        self.assertIn("NP  NO SUCH NUMBER. NOTHING CHANGED.", out)
+        self.assertIn("NUMBER: \r\n4271 MUSEUM SEA\r\nSAVED.", out)  # its answerback, to check
+        self.assertEqual(self.saved()["telex"]["approved"], [])  # and removed again
+
+    def test_unreachable_exchange_still_saves(self):
+        self.make(["TTY1", "T", "E", "NO", "", ""], fail=True).operator("SETTINGS")
+        self.assertFalse(self.saved()["telex"]["listed"])
+        self.assertIn("THE EXCHANGE CANNOT BE REACHED NOW", self.out())
+
+    def test_answerback(self):
+        self.make(["TTY1", "T", "A", "WHITE HOUSE", "", "", "", ""]).operator("SETTINGS")
+        self.assertEqual(self.saved()["telex"]["answerback"], "1234 WHITE HOUSE")
+        self.assertEqual(self.tty.answerback, "1234 WHITE HOUSE")  # WRU answers with it
+
+    def test_directory_notes_are_in_settings(self):
+        station = self.make(["TTY1", "T", "D", "N", "910 4271", "AUNT RUTH", "", ""])
+        self.services["telex_directory"].met("9104271", "4271 MUSEUM SEA")
+        station.operator("SETTINGS")
+        self.assertEqual(self.services["telex_directory"].entries["9104271"]["note"], "AUNT RUTH")
+        # ...and not in the visitor's TELEX menu.
+        link = KeyboardLink(["D", ""])
+        telex = next(p for p in station.programs if p.name == "telex")
+        telex.run(Teletype(link, partial(BaudotCodec)))
+        visitor = BaudotCodec().decode(bytes(link.sent))
+        self.assertIn("(AUNT RUTH)", visitor)
+        self.assertNotIn("NOTE", visitor)
+        self.assertNotIn("REMOVE", visitor)
+
+    def test_telex_off_and_on(self):
+        station = self.make(["TTY1", "T", "O", "O", "", ""])
+        self.assertIn("X", self.keys())
+        station.operator("SETTINGS")
+        out = self.out()
+        self.assertIn("TELEX IS OFF: IT IS OFF THE MENU", out)
+        self.assertIn("TELEX IS ON: IT IS ON THE MENU", out)
+        self.assertIn("X", self.keys())
+        self.assertTrue(self.saved()["telex"]["enabled"])
+        station.mail.stop()
+
+    def test_turning_off_removes_it(self):
+        station = self.make(["TTY1", "T", "O", "", ""])
+        station.operator("SETTINGS")
+        self.assertNotIn("X", self.keys())
+        self.assertNotIn("telex", self.services)
+        self.assertIsNone(station.mail)
+        self.assertFalse(self.saved()["telex"]["enabled"])
+
+    def test_join_from_the_teletype(self):
+        with RelayServer() as server:
+            text = f'[station]\noperator_code = "tty1"\n[telex]\nurl = "{server.url}"\n'
+            station = self.make(["TTY1", "T", "J", "910", "MUSEUM OF FLIGHT", "SEATTLE", "", ""],
+                                text=text, joined=False)
+            self.assertNotIn("X", self.keys())
+            station.operator("SETTINGS")
+            telex = self.saved()["telex"]
+            self.assertRegex(telex["number"], r"^910 \d{4}$")
+            self.assertTrue(telex["answerback"].endswith(" MUSEUM SEA"))
+            self.assertGreaterEqual(len(telex["key"]), 20)
+            self.assertIn("X", self.keys())
+            self.assertIn(f"THIS STATION IS NOW TELEX {telex['number']}", self.out())
+            station.mail.stop()
+
+    def test_update_and_longphoto_inside_settings(self):
+        station = self.make(["TTY1", "C", ""])
+        calls = []
+        station.doctor = lambda: calls.append("doctor")
+        station.operator("SETTINGS")
+        self.assertEqual(calls, ["doctor"])
+
+    def test_quiet_hours_text(self):
+        self.assertEqual(quiet_hours_text("22:00-07:00"), "22:00-07:00")
+        self.assertEqual(quiet_hours_text("22-7"), "22:00-07:00")
+        self.assertEqual(quiet_hours_text("NONE"), "")
+        self.assertIsNone(quiet_hours_text("25-7"))
+        self.assertIsNone(quiet_hours_text("LATE"))
+
+
+if __name__ == "__main__":
+    unittest.main()

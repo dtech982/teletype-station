@@ -144,9 +144,15 @@ class TeletypeCommandTests(unittest.TestCase):
         link = KeyboardLink(typed)
         tty = Teletype(link, partial(BaudotCodec), stop_on_break=True)
         self.calls = []
+        self.installed = False
 
         def fake_update(say, show, tick, confirm, check, installing):
             self.calls.append(confirm)
+            say("VERSION 9.9.9 IS AVAILABLE.")
+            if not confirm("INSTALL VERSION 9.9.9?"):
+                say("UPDATE CANCELLED. NOTHING WAS CHANGED.")
+                return "cancelled"
+            self.installed = True
             with installing():
                 self.assertFalse(tty.stop_on_break)  # BREAK cannot cut an install short
             say("CHECKING FOR A NEW VERSION...")
@@ -173,21 +179,31 @@ class TeletypeCommandTests(unittest.TestCase):
         self.assertIn(f"TELETYPE STATION SOFTWARE, VERSION {__version__}.", out)
 
     def test_update_restarts_the_station(self):
-        out = self.run_station(["UPDATE"])
+        out = self.run_station(["UPDATE", "YES", "TTY1"], code="tty1")
         self.assertIsInstance(self.raised, RestartRequested)
         self.assertIn("RESTARTING WITH THE NEW VERSION...", out)
 
     def test_nothing_new_returns_to_the_menu(self):
-        out = self.run_station(["UPDATE"], result="current")
+        out = self.run_station(["UPDATE", "YES", "TTY1"], result="current", code="tty1")
         self.assertIsInstance(self.raised, EOFError)
         self.assertEqual(out.count("  A  ABOUT THIS MACHINE"), 2)
 
-    def test_operator_code(self):
-        out = self.run_station(["UPDATE", "WRONG"], code="tty1")
-        self.assertEqual(self.calls, [])
-        self.assertIn("NOT UNDERSTOOD.", out)
-        self.run_station(["UPDATE", "TTY1"], code="tty1")  # the Teletype types capitals only
-        self.assertEqual(len(self.calls), 1)
+    def test_anyone_may_ask_but_installing_takes_the_code(self):
+        out = self.run_station(["UPDATE", "NO"], code="tty1")
+        self.assertIn("VERSION 9.9.9 IS AVAILABLE.", out)  # no code needed to ask
+        self.assertNotIn("OPERATOR CODE", out)
+        self.assertFalse(self.installed)
+        out = self.run_station(["UPDATE", "YES", "WRONG"], code="tty1")
+        self.assertIn("OPERATOR CODE: ", out)
+        self.assertIn("UPDATE CANCELLED. NOTHING WAS CHANGED.", out)
+        self.assertFalse(self.installed)
+        self.run_station(["UPDATE", "YES", "TTY1"], code="tty1")  # the Teletype types capitals only
+        self.assertTrue(self.installed)
+
+    def test_no_code_set_no_install_from_the_teletype(self):
+        out = self.run_station(["UPDATE", "YES"])
+        self.assertIn("INSTALLING AN UPDATE FROM THE TELETYPE NEEDS AN OPERATOR CODE", out)
+        self.assertFalse(self.installed)
 
 
 class SupervisorRestartTests(unittest.TestCase):

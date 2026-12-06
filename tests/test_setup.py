@@ -170,18 +170,19 @@ class SetupTests(unittest.TestCase):
         return tomllib.loads(self.path.read_text())
 
     def test_without_machine_sets_up_simulator(self):
-        wizard = self.make(["n", "MUSEUM STATION", "", "", "n"])
+        wizard = self.make(["n", "MUSEUM STATION", "tty-1", "", "", "n"])
         self.assertFalse(wizard.run())
         data = self.saved()
         self.assertEqual(data["device"]["mode"], "sim")
         self.assertEqual(data["station"]["name"], "MUSEUM STATION")
+        self.assertEqual(data["station"]["operator_code"], "TTY1")  # what a Teletype can type
         self.assertIn("STATION READY", BaudotCodec().decode(bytes(self.link.sent)))
         self.assertFalse((self.dir / ".setup-progress.json").exists())
 
     def test_finds_the_port_that_appears(self):
         places = [{"name": "Boston", "region": "Massachusetts", "country": "US",
                    "latitude": 42.3584, "longitude": -71.0598}]
-        wizard = self.make(["y", "y", "", "", "", "Boston", "1", "GUEST"], token=self.good_token, places=places)
+        wizard = self.make(["y", "y", "", "", "", "", "Boston", "1", "GUEST"], token=self.good_token, places=places)
         with mock.patch.object(Setup, "step_calibrate"), mock.patch.object(Setup, "step_test"), \
                 mock.patch.object(Setup, "step_ready"):
             wizard.run()
@@ -196,7 +197,7 @@ class SetupTests(unittest.TestCase):
     def test_existing_settings_and_comments_survive(self):
         self.good_token = "keep"
         self.path.write_text('# my notes\n[relay]\ntoken = "keep"   # secret\n')
-        wizard = self.make(["n", "", "", "", "n"])
+        wizard = self.make(["n", "", "", "", "", "n"])
         wizard.run()
         text = self.path.read_text()
         self.assertIn("# my notes", text)
@@ -204,7 +205,7 @@ class SetupTests(unittest.TestCase):
         self.assertIn("token = \"keep\"", (self.dir / "config.toml.bak").read_text())
 
     def test_pause_and_continue(self):
-        wizard = self.make(["n", "A STATION", "", ""])  # runs out of answers in ready
+        wizard = self.make(["n", "A STATION", "", "", ""])  # runs out of answers in ready
         with self.assertRaises(AssertionError):
             wizard.run()
         progress = json.loads((self.dir / ".setup-progress.json").read_text())
@@ -216,7 +217,7 @@ class SetupTests(unittest.TestCase):
     def test_unsaved_answers_are_asked_again(self):
         (self.dir / ".setup-progress.json").write_text(
             json.dumps({"done": ["check", "safety", "port", "details"], "machine": False}))
-        wizard = self.make(["c", "B STATION", "", "", "n"])  # details asked again
+        wizard = self.make(["c", "B STATION", "", "", "", "n"])  # details asked again
         wizard.run()
         self.assertEqual(self.saved()["station"]["name"], "B STATION")
 
@@ -258,7 +259,7 @@ class SetupTests(unittest.TestCase):
 
     def test_damaged_config_can_be_set_aside(self):
         self.path.write_text("[printer\n")
-        wizard = self.make(["y", "n", "", "", "", "n"])
+        wizard = self.make(["y", "n", "", "", "", "", "n"])
         wizard.run()
         self.assertTrue((self.dir / "config.toml.broken").exists())
         self.assertEqual(self.saved()["device"]["mode"], "sim")

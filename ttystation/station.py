@@ -19,7 +19,10 @@ log = logging.getLogger(__name__)
 
 HINT = "TYPE A LETTER, THEN CAR RET."
 # Typed in full at the main menu; not shown on it.
-OPERATOR_COMMANDS = ("VERSION", "UPDATE", "DOCTOR", "LONGPHOTO")
+OPERATOR_COMMANDS = ("VERSION", "UPDATE", "DOCTOR", "LONGPHOTO", "SETTINGS")
+CODE_TRIES = 3            # wrong operator codes allowed...
+CODE_WINDOW = 600         # ...in this many seconds,
+CODE_LOCKOUT = 900        # before the code is refused outright for this long
 DOCTOR_LABELS = {"FAIL": "PROBLEM", "WARN": "WORTH A LOOK", "INFO": "NOTE"}
 DOT_SECONDS = 3  # while a slow check runs, a dot this often shows the machine is busy
 
@@ -32,9 +35,16 @@ def key_list(entries) -> str:
 
 class Station:
     def __init__(self, tty: Teletype, config: dict, programs: list[Program],
-                 menu: list[Program | Category] | None = None, idle=None):
+                 menu: list[Program | Category] | None = None, idle=None, mail=None,
+                 services: dict | None = None):
         self.tty = tty
         self.idle = idle  # idle.IdleMode: prints the wire while no one is here
+        self.mail = mail  # telex.Mailroom: prints telexes from other stations
+        self.services = services if services is not None else {}  # shared with the programs
+        self.code_failures: list[float] = []
+        self.locked_until = 0.0
+        # Asked in turn whenever the menu is waiting: each may print something.
+        self.lookups = [x for x in (mail, idle) if x is not None]
         self.last_input = time.monotonic()
         self.config = config
         self.programs = programs
@@ -62,8 +72,8 @@ class Station:
 
     def run(self) -> None:
         self.banner()
-        if self.idle is not None:
-            self.idle.start()
+        for lookup in self.lookups:
+            lookup.start()
         show_menu = True
         while True:
             if show_menu:
@@ -112,32 +122,40 @@ class Station:
             tty.line(f"NOT UNDERSTOOD. TYPE {key_list(category.items)}, OR JUST CAR RET.")
 
     def ask_main(self) -> str | None:
-        """The main menu's question. While it waits, idle mode may go on the
-        wire; the prompt is given again after anything it prints. None:
-        BREAK, or the wire was stopped, so the menu is printed again."""
-        if self.idle is None:
+        """The main menu's question. While it waits, messages from other
+        stations print, and idle mode may go on the wire; the prompt is given
+        again after anything printed. None: BREAK, or a printout was stopped,
+        so the menu is printed again."""
+        if not self.lookups:
             return self.ask("SELECTION: ")
         from .idle import stopped_by_visitor
         prompt = "SELECTION: "
+        wait = min(lookup.poll_seconds() for lookup in self.lookups)
         while True:
             try:
-                answer = self.tty.read_line(prompt, timeout=self.idle.poll_seconds(), quiet_timeout=True)
+                answer = self.tty.read_line(prompt, timeout=wait, quiet_timeout=True)
             except PrintStopped:  # BREAK at the prompt
                 self.tty.recover(None)
-                self.idle.visitor_came()
+                self.visitor_came()
                 return None
             if answer is not None:
-                self.idle.visitor_came()
+                self.visitor_came()
                 return answer
+            printed = False
             try:
-                printed = self.idle.run(self.tty, self.last_input)
+                for lookup in self.lookups:
+                    printed = lookup.run(self.tty, self.last_input) or printed
             except PrintStopped as stop:
                 if not stopped_by_visitor(stop):
                     raise
-                self.tty.recover("--- WIRE STOPPED ---")
-                self.idle.visitor_came()
+                self.tty.recover("--- PRINTING STOPPED ---")
+                self.visitor_came()
                 return None
             prompt = "SELECTION: " if printed else None
+
+    def visitor_came(self) -> None:
+        for lookup in self.lookups:
+            lookup.visitor_came()
 
     def ask(self, prompt: str, timeout: float | None = None) -> str | None:
         """A menu question. BREAK abandons it, as it would a program: None,
@@ -148,15 +166,68 @@ class Station:
             self.tty.recover(None)
             return None
 
-    def operator_code_ok(self) -> bool:
-        """Ask for station.operator_code, if one is set. BREAK raises PrintStopped."""
-        code = str(self.config["station"].get("operator_code", "")).strip().upper()
-        if code and (self.tty.read_line("OPERATOR CODE: ", timeout=60) or "").upper() != code:
-            self.tty.line("NOT UNDERSTOOD.")
-            return False
-        return True
+    def operator_code(self) -> str:
+        return str(self.config["station"].get("operator_code", "")).strip().upper()
 
-    def operator(self, command: str) -> bool:
+    def operator_code_ok(self, required: bool = False,
+                         locked: str = "SETTINGS ARE LOCKED UNTIL AN OPERATOR CODE IS SET ON THE "
+                                       "COMPUTER (STATION.OPERATOR_CODE IN CONFIG.TOML).") -> bool:
+        """Ask for station.operator_code, if one is set, typed over a blot so
+        it cannot be read on the paper. required: with no code set, refuse.
+        After CODE_TRIES wrong codes the code is refused for a while, so it
+        cannot be guessed. BREAK raises PrintStopped."""
+        code = self.operator_code()
+        if not code:
+            if required:
+                self.tty.paragraph(locked)
+            return not required
+        now = time.monotonic()
+        if now < self.locked_until:
+            self.tty.line("TOO MANY WRONG CODES. TRY AGAIN LATER.")
+            return False
+        answer = self.tty.read_secret("OPERATOR CODE: ", timeout=60)
+        if (answer or "").upper() == code:
+            self.code_failures.clear()
+            return True
+        self.code_failures = [t for t in self.code_failures if now - t < CODE_WINDOW] + [now]
+        log.warning("wrong operator code typed at the Teletype")
+        if len(self.code_failures) >= CODE_TRIES:
+            self.locked_until = now + CODE_LOCKOUT
+            self.code_failures.clear()
+            self.tty.line("TOO MANY WRONG CODES. TRY AGAIN LATER.")
+        else:
+            self.tty.line("NOT UNDERSTOOD.")
+        return False
+
+    # Changing what the station offers while it runs (from SETTINGS)
+
+    def add_lookup(self, lookup) -> None:
+        lookup.start()
+        self.lookups.insert(0, lookup)
+
+    def remove_lookup(self, lookup) -> None:
+        lookup.stop()
+        if lookup in self.lookups:
+            self.lookups.remove(lookup)
+
+    def set_program(self, name: str, on: bool) -> None:
+        """Switch a program on or off, and arrange the menu again."""
+        from .programs import REGISTRY, build_menu
+        names = self.config["station"]["programs"]
+        current = [p for p in self.programs if getattr(p, "name", "") != name]
+        if on:
+            program = REGISTRY[name](self.config.get(name, {}), self.config, self.services)
+            program.name = name
+            current.append(program)
+            if name not in names:
+                names.append(name)
+        elif name in names:
+            names.remove(name)
+        self.programs = current
+        self.entries = build_menu(self.config, self.programs)
+        self.by_key = {e.key: e for e in self.entries}
+
+    def operator(self, command: str, code_given: bool = False) -> bool:
         """An operator command typed at the main menu. Returns whether to
         print the menu again. A finished update raises RestartRequested."""
         tty = self.tty
@@ -168,9 +239,9 @@ class Station:
             return True
         if command == "LONGPHOTO":
             return self.long_photo()
+        if command == "SETTINGS":
+            return self.settings()
         try:
-            if not self.operator_code_ok():
-                return False
             tty.newline()
 
             def show(line: str) -> None:  # the installer's milestones, one line each
@@ -180,8 +251,15 @@ class Station:
                     tty.line(line[: tty.width - 8])  # room for words the machine spells out
 
             def confirm(question: str) -> bool:
+                """Anyone may ask whether there is a new version; installing it
+                (the station is out of use meanwhile) takes the operator code."""
                 answer = tty.read_line(f"{question} TYPE YES OR NO: ", timeout=120) or ""
-                return answer.startswith("Y")
+                if not answer.startswith("Y"):
+                    return False
+                return code_given or self.operator_code_ok(
+                    required=True, locked="INSTALLING AN UPDATE FROM THE TELETYPE NEEDS AN "
+                                          "OPERATOR CODE, SET ON THE COMPUTER "
+                                          "(STATION.OPERATOR_CODE IN CONFIG.TOML).")
 
             def say(text: str) -> None:
                 tty.start_line()
@@ -206,19 +284,29 @@ class Station:
             raise RestartRequested
         return True
 
+    def settings(self) -> bool:
+        """SETTINGS: the operator's settings, behind the operator code."""
+        from .settings import SettingsMenu
+        try:
+            if not self.operator_code_ok(required=True):
+                return False
+            SettingsMenu(self).run()
+        except PrintStopped:
+            self.tty.recover("--- LEFT SETTINGS ---")
+        return True
+
+    def update_software(self) -> bool:
+        """UPDATE, once the operator code has been given."""
+        return self.operator("UPDATE", code_given=True)
+
     def long_photo(self) -> bool:
         """LONGPHOTO: one photo code that allows a long print (photo.long_minutes,
-        at most 30), for an operator who wants a big picture."""
+        at most 30). A secret menu item: not listed, but open to whoever knows
+        it, with no code; the operator can always stop a print."""
         photo = next((p for p in self.programs if getattr(p, "name", "") == "photo"), None)
         if photo is None:
             self.tty.line("PHOTO PRINTING IS NOT SWITCHED ON AT THIS STATION.")
             return False
-        try:
-            if not self.operator_code_ok():
-                return False
-        except PrintStopped:
-            self.tty.recover(None)
-            return True
         self.tty.newline()
         self.run_program(photo, long=True)
         return True

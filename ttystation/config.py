@@ -31,8 +31,8 @@ DEFAULTS: dict = {
     },
     "station": {
         "name": "TELETYPE STATION",
-        "answerback": "",   # the reply to WRU (who are you), up to 20 characters; empty: the name
-        "operator_code": "",  # if set, UPDATE typed at the menu asks for it first
+        "answerback": "",   # the reply to WRU (who are you), up to 20 characters; empty: the telex answerback, or the name
+        "operator_code": "",  # opens SETTINGS, and installing an update, at the Teletype; set it here only
         # Programs that are switched on. station.menu decides where they appear.
         "programs": ["about", "news", "weather", "telegram", "photo", "hangman", "guess",
                      "banner", "baudot"],
@@ -42,6 +42,7 @@ DEFAULTS: dict = {
             "about",
             {"key": "N", "title": "NEWS AND WEATHER", "programs": ["news", "weather"]},
             "telegram",
+            "telex",
             {"key": "P", "title": "PRINT SOMETHING TO TAKE HOME",
              "programs": ["photo", "banner", "baudot"]},
             {"key": "G", "title": "GAMES", "programs": ["hangman", "guess"]},
@@ -88,6 +89,24 @@ DEFAULTS: dict = {
         "time_check": True,       # a time check on the hour
         "line_test": "09:00",     # daily RYRY and quick-brown-fox test from this time; "" for none
         "quiet_hours": "22:00-07:00",  # nothing prints in these hours; "" to print day and night
+    },
+    "telex": {
+        # Telexes between stations (see ttystation/telex.py). Join with:
+        #   ttystation telex join
+        "enabled": True,
+        "number": "",             # this station's telex number, e.g. "910 4271"; empty: not on the network
+        "key": "",                # its secret key, written by `telex join`; keep it out of git
+        "answerback": "",         # e.g. "4271 MUSEUM SEA": up to 20 characters, starting with the number's last 4 figures
+        "name": "",               # for directory enquiries; empty: station.name
+        "place": "",              # e.g. "SEATTLE, WASH."; empty: weather.place
+        "listed": True,           # found by directory enquiry; false: only those given the number can dial it
+        "accept": "open",         # "open", "known" (stations written to) or "approved" (the approved list only)
+        "approved": [],           # numbers always accepted, e.g. ["910 4271"]
+        "block": [],              # numbers whose telexes are never printed
+        "quiet_hours": "",        # e.g. "22:00-07:00": telexes wait until morning; "" prints any time
+        "directory_file": "telex-directory.json",  # this station's own directory, next to config.toml
+        "url": "",                # the exchange; empty: the same site as relay.url
+        "poll_seconds": 120,      # how often the exchange is checked for telexes
     },
     "weather": {
         "place": "SAN JOSE, CALIF.",
@@ -220,6 +239,13 @@ def load_config(path: str | None = None, fallback: bool = True) -> tuple[dict, P
         folder = Path(config["station"][key])
         if not folder.is_absolute():
             config["station"][key] = str(base / folder)
+    # A station on the telex network has the TELEX menu, whatever its program list says.
+    telex = config["telex"]
+    if telex["enabled"] and telex["number"] and "telex" not in config["station"]["programs"]:
+        config["station"]["programs"] = [*config["station"]["programs"], "telex"]
+    directory = Path(config["telex"]["directory_file"])
+    if not directory.is_absolute():
+        config["telex"]["directory_file"] = str(base / directory)
     return config, found
 
 
@@ -233,6 +259,12 @@ def apply_calibration(config: dict, config_path: Path | None, problems: list | N
         config = _merge(config, _checked(data, cal, problems if problems is not None else []))
         config["calibration"] = {**meta, "file": str(cal)}
     return config
+
+
+def telex_answerback(config: dict) -> str:
+    """On the telex network, the machine answers WRU with its telex answerback."""
+    telex = config["telex"]
+    return telex["answerback"] if telex["enabled"] and telex["number"] else ""
 
 
 def build_teletype(config: dict, force_sim: bool = False, fast: bool = False) -> Teletype:
@@ -255,4 +287,5 @@ def build_teletype(config: dict, force_sim: bool = False, fast: bool = False) ->
                     echo_input=dev["echo_input"],
                     stop_on_break=dev["stop_on_break"] and mode == "serial",
                     bell=config.get("bell"),
-                    answerback=config["station"]["answerback"] or config["station"]["name"])
+                    answerback=config["station"]["answerback"] or telex_answerback(config)
+                    or config["station"]["name"])

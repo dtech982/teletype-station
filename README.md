@@ -72,7 +72,7 @@ Every release has a version number, such as 0.2.0. The station shows it:
 The station:
 
 1. checks GitHub for a newer version
-2. asks before installing it (type YES)
+2. asks before installing it: type YES, then the operator code
 3. prints the installer's progress on the paper
 4. starts the new version once, to check that it works
 5. restarts into it, so the new banner shows the new number
@@ -80,15 +80,48 @@ The station:
 If the new version will not start, the station puts the old one back. While
 files are being replaced, BREAK is ignored, so an update is never left half done.
 
-UPDATE, VERSION, DOCTOR and LONGPHOTO (see [Print your photo](#print-your-photo))
-are operator commands: they are not on the menu. To keep visitors out, set an
-operator code; UPDATE and LONGPHOTO then ask for it first (VERSION and DOCTOR
-only read, so they never ask):
+Anyone may type UPDATE to see whether a new version is out, but installing it
+puts the station out of use for a minute or two, so it takes the operator code.
+With no code set, updates are installed from the computer only.
+
+VERSION, DOCTOR, UPDATE, LONGPHOTO and SETTINGS are not on the menu; they are
+typed in full at the main menu. VERSION and DOCTOR only read, and LONGPHOTO
+(see [Print your photo](#print-your-photo)) is a secret menu item open to
+whoever knows it, since a long print can always be stopped. SETTINGS, and
+installing an update, take the operator code. The code can be set only on the
+computer, in `config.toml` or with `ttystation setup`, never from the Teletype:
 
 ```toml
 [station]
 operator_code = "TTY1"
 ```
+
+## Settings at the Teletype
+
+A station with no screen or keyboard, such as a Raspberry Pi behind the
+Teletype, can be run from the Teletype alone. Type SETTINGS at the main menu,
+then the operator code. SETTINGS stays locked until an operator code is set.
+
+- **The code cannot be read on the paper.** The machine prints its own keys,
+  so, as timesharing systems did on Teletypes, the station first prints a
+  black patch of overstruck letters (M, W and X), and the code is typed on top
+  of it.
+- **Three wrong codes** within 10 minutes lock out the code (SETTINGS, and
+  installing updates) for 15 minutes, so it cannot be guessed.
+
+```
+SETTINGS
+  T  TELEX
+  U  UPDATE THE SOFTWARE
+  C  STATION CHECK
+  L  LONG PHOTO PRINT
+```
+
+TELEX holds every telex setting (see [Telex](#telex-station-to-station)):
+joining the network, who may send, the approved and block lists (with BLOCK THE
+LAST SENDER), listing, quiet hours, the answerback, name and place, directory
+notes and removals, telex on or off, and the station's status at the exchange.
+Changes are saved to `config.toml` and take effect at once, with no restart.
 
 **Updating from the computer.**
 
@@ -265,8 +298,9 @@ machine cannot print. Those limits are `photo.max_lines` and
 `photo.max_minutes`; once a code is entered, the page shows the sizes that code
 allows.
 
-**Long prints (operator).** For a bigger picture, the operator types LONGPHOTO
-at the main menu (with the operator code, if one is set). The Teletype prints
+**Long prints (a secret menu item).** For a bigger picture, type LONGPHOTO at
+the main menu. It is not listed on the menu and needs no code; anyone who
+knows it can use it, and BREAK (or CAR RET) stops a print. The Teletype prints
 `LONG PRINT: THIS CODE ALLOWS UP TO 30 MINUTES.` and a code as usual. That one
 code allows prints up to `photo.long_minutes` and `photo.long_lines` tall
 (30 minutes and 240 lines by default); the next visitor gets the normal limits
@@ -321,6 +355,131 @@ To try the relay without Vercel:
 ```
 python -m ttystation.relay_server --port 3000 --token TEST
 # config.toml: [relay] url = "http://localhost:3000", token = "TEST"
+```
+
+## Telex: station to station
+
+Teletype stations can send each other telexes, as machines did on the Telex
+and TWX networks. Real Teletypes and simulators (`--sim`) share one network.
+Like the photo relay, stations only make outgoing requests, so a station on
+any home or museum network can take part.
+
+```
+910 4271 ──telex for 710 1672──▶ teletype-station.vercel.app ◀──"anything for 710 1672?"── 710 1672
+```
+
+**Numbers and answerbacks.** As on the real network, the exchange assigns each
+station a number: an area code and four figures, such as `910 4271`. Each
+station also has an **answerback**, the name set on the answerback drum of a
+real machine: up to 20 characters, starting with the number's last four
+figures, such as `4271 MUSEUM SEA`. Dialing a number prints the far station's
+answerback before anything is typed, so the sender knows they have the right
+machine; the station also answers WRU with it.
+
+| Area code | Region |
+|---|---|
+| 710 / 810 / 910 | North America: east / central / west |
+| 210 | Latin America |
+| 310 | Europe |
+| 410 | Africa and the Middle East |
+| 510 | Asia |
+| 610 | Oceania |
+
+These are the network's own codes, in the style of the TWX codes.
+
+**Joining**, once, on the station's computer:
+
+```
+ttystation telex join --area 910 --name "MUSEUM OF FLIGHT" --place "SEATTLE, WASH."
+```
+
+Without `--area` it lists the codes and asks. Or join at the Teletype:
+SETTINGS, then TELEX, then JOIN THE NETWORK. Either way, the station saves its
+number, answerback (`--answerback` to choose your own) and a secret key to `[telex]` in
+`config.toml`, and TELEX appears on the menu (key X). The exchange stores only
+a fingerprint of the key, so whoever holds `config.toml` is that station: keep
+it private, like the relay token.
+
+**At the Teletype**, TELEX offers:
+
+- **SEND A TELEX:** dial a number. The far answerback prints, then the visitor
+  types the telex, line by line; CAR RET on an empty line sends it, and this
+  station's answerback prints as the signature. If the call cannot go through,
+  the exchange answers with a service signal, as on the real network: `NP` (no
+  such number) or `NA` (not admitted: the station does not take telexes from
+  this one). If the far station is in its quiet hours, `ABS` (absent) prints
+  and the telex waits for it.
+- **YOUR DIRECTORY:** the stations this one has written to or heard from, added
+  by themselves, most recent first, with their current answerback and who is
+  on line, to dial from. The operator can give an entry a note, such as AUNT
+  RUTH, or remove it, in SETTINGS. Notes are only
+  in this directory: they never go to the exchange or into a telex.
+- **DIRECTORY ENQUIRY:** look up listed stations by name or place. It finds
+  matches, at most 10; there is no list of everyone.
+- **HOW TELEX WORKS:** a printed guide (about 3 minutes) to numbers,
+  answerbacks, service signals, ZCZC and NNNN, and operators' abbreviations.
+
+**Receiving.** A telex prints as soon as the machine is free, with the bell:
+
+```
+ZCZC 0007  SAT DEC 5 2026 9:15 AM
+FROM 910 4271  4271 MUSEUM SEA
+TO   710 1672  1672 WORKSHOP BOS
+
+COME TO THE SHOW SATURDAY.
+ANN
+
+NNNN
+```
+
+`ZCZC` and `NNNN` mark the start and end of a message, as on tape-relay
+networks. When it has printed, the sending station prints `DELIVERED: YOUR
+TELEX 0007 TO 710 1672 ... PRINTED THERE ...`. BREAK (or CAR RET) stops a
+telex like any printout; it prints again later. The exchange keeps a telex for
+up to 7 days while the station is off.
+
+**Who may send to this station** is up to each station, in SETTINGS at the
+Teletype (see [Settings at the Teletype](#settings-at-the-teletype)) or in
+`[telex]` in `config.toml`:
+
+| Setting | |
+|---|---|
+| `accept = "open"` | Anyone (the default). A station this one has never written to can send it 2 telexes a day, until this one writes back. |
+| `accept = "known"` | Only stations this one has written to, and the approved list. |
+| `accept = "approved"` | Only the approved list: for a display machine in a public place. |
+| `approved = ["910 4271"]` | Always accepted. |
+| `block = ["310 5555"]` | Never printed. The sender is not told: to them it looks sent. |
+| `listed = false` | Not found by directory enquiry; only those given the number can dial it. |
+| `quiet_hours = "22:00-07:00"` | Telexes wait until morning, and callers get `ABS`. Off by default. |
+| `enabled = false` | Off the network. |
+
+The station sends these settings to the exchange when it starts, and the
+exchange enforces them, so a refused telex is never stored. Each station can
+send 30 telexes an hour, 10 of them to any one station.
+
+From the computer:
+
+```
+ttystation telex status                  # this station's number and settings, as the exchange has them
+ttystation telex enquiry SEATTLE         # directory enquiry
+ttystation telex directory               # this station's own directory
+ttystation telex note 910 4271 AUNT RUTH # a note in it
+```
+
+**The exchange's owner** (whoever runs the Vercel project) can take a station
+off the network for good, using the relay token: `ttystation telex remove 910 4271`.
+
+The exchange is `/api/telex` on the same site as the photo relay
+(`ttystation/exchange.py`), using the same Upstash storage: nothing more to set
+up. To try it without Vercel, run the local relay and two simulated stations,
+each with its own folder (the directory file is kept next to `config.toml`):
+
+```
+python -m ttystation.relay_server --port 3000 --token TEST
+# a/config.toml and b/config.toml, each with: [telex] url = "http://localhost:3000"
+ttystation telex join --area 910 --config a/config.toml
+ttystation telex join --area 710 --config b/config.toml
+ttystation --sim --config a/config.toml    # and in another window, b/config.toml
 ```
 
 ## Connecting a Teletype

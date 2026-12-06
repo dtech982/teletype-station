@@ -492,6 +492,22 @@ class Teletype:
                 elif not self.link.echoes_input:
                     self.column += 1
 
+    def read_secret(self, prompt: str, timeout: float | None = None, width: int = 12) -> str | None:
+        """read_line for a password. The keyboard prints what is typed, so,
+        as timesharing systems did on Teletypes, a patch of overstruck letters
+        is printed first and the password is typed on top of it, unreadable.
+        Where the station echoes the keys itself, it simply does not."""
+        self.write(prompt)
+        start = self.column
+        if not self.echo_input and not self.link.echoes_input and start + width <= self.width:
+            for blot in ("M" * width, "W" * width, "X" * width):
+                self.write(blot + "\r" + " " * start)
+        saved, self.echo_input = self.echo_input, False
+        try:
+            return self.read_line(None, timeout=timeout)
+        finally:
+            self.echo_input = saved
+
     def answer_back(self) -> None:
         """Reply to WRU the way an answer-back drum did: with the station's
         identity, on a line of its own."""

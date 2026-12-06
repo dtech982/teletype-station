@@ -13,6 +13,7 @@ from .news import NewsProgram
 from .numberguess import NumberGuessProgram
 from .photo import PhotoProgram
 from .telegram import TelegramProgram
+from .telex import TelexProgram
 from .weather import WeatherProgram
 
 REGISTRY: dict[str, type[Program]] = {
@@ -20,6 +21,7 @@ REGISTRY: dict[str, type[Program]] = {
     "news": NewsProgram,
     "weather": WeatherProgram,
     "telegram": TelegramProgram,
+    "telex": TelexProgram,
     "hangman": HangmanProgram,
     "guess": NumberGuessProgram,
     "banner": BannerProgram,

@@ -1,0 +1,411 @@
+"""SETTINGS: the operator's menu at the Teletype, behind the operator code.
+
+Typed at the main menu (an operator command, not shown on the menu). It opens
+only with the operator code, and only if one is set: the code itself can be
+set or changed on the computer alone (station.operator_code in config.toml,
+or `ttystation setup`), never from the Teletype.
+
+Everything set here is saved to config.toml and takes effect at once, so a
+station without a screen or keyboard (a Raspberry Pi, say) can be run from its
+Teletype alone.
+"""
+
+from __future__ import annotations
+
+import logging
+import re
+from pathlib import Path
+
+from .exchange import AREAS, clean_answerback, clean_text, normal_number
+from .programs.telex import print_directory
+from .telex import (Directory, Mailroom, TelexClient, TelexError, exchange_url, profile_settings,
+                    show_number)
+from .tomledit import update_toml
+
+log = logging.getLogger(__name__)
+
+TIMEOUT = 120  # seconds without an answer before leaving settings
+ACCEPT_WORDS = {"open": "OPEN", "known": "KNOWN STATIONS ONLY", "approved": "APPROVED LIST ONLY"}
+
+
+def quiet_hours_text(text: str) -> str | None:
+    """'22:00-07:00', '2200-0700', '22-7' -> '22:00-07:00'; 'NONE' -> ''; None if not understood."""
+    text = text.strip().upper()
+    if text in ("", "NONE", "NO", "OFF"):
+        return ""
+    found = re.fullmatch(r"(\d{1,2})(?::?(\d{2}))?\s*-\s*(\d{1,2})(?::?(\d{2}))?", text)
+    if not found:
+        return None
+    h1, m1, h2, m2 = (int(x or 0) for x in found.groups())
+    if h1 > 23 or h2 > 23 or m1 > 59 or m2 > 59 or (h1, m1) == (h2, m2):
+        return None
+    return f"{h1:02d}:{m1:02d}-{h2:02d}:{m2:02d}"
+
+
+class SettingsMenu:
+    def __init__(self, station):
+        self.station = station
+        self.tty = station.tty
+        self.config = station.config
+
+    def ask(self, prompt: str) -> str | None:
+        return self.tty.read_line(prompt, timeout=TIMEOUT)
+
+    def run(self) -> None:
+        tty = self.tty
+        photo = any(getattr(p, "name", "") == "photo" for p in self.station.programs)
+        while True:
+            tty.newline()
+            tty.line("SETTINGS")
+            tty.line("  T  TELEX")
+            tty.line("  U  UPDATE THE SOFTWARE")
+            tty.line("  C  STATION CHECK")
+            if photo:
+                tty.line("  L  LONG PHOTO PRINT")
+            choice = (self.ask("CHOICE, OR CAR RET TO LEAVE SETTINGS: ") or "")[:1]
+            if not choice:
+                tty.line("LEFT SETTINGS.")
+                return
+            if choice == "T":
+                TelexSettings(self).run()
+            elif choice == "U":
+                self.station.update_software()
+            elif choice == "C":
+                self.station.doctor()
+            elif choice == "L" and photo:
+                self.station.long_photo()
+            else:
+                tty.line("NOT UNDERSTOOD.")
+
+    def save(self, updates: dict[tuple[str, str], object]) -> bool:
+        """Change settings now, and in config.toml so they last."""
+        for (section, key), value in updates.items():
+            self.config[section][key] = value
+        path = (self.config.get("runtime") or {}).get("config_path")
+        if not path:
+            self.tty.paragraph("THIS STATION HAS NO SETTINGS FILE, SO THE CHANGE LASTS ONLY UNTIL "
+                               "IT RESTARTS. RUN SETUP ON THE COMPUTER.")
+            return False
+        try:
+            path = Path(path)
+            path.write_text(update_toml(path.read_text(), updates))
+        except (OSError, ValueError) as exc:
+            log.error("could not save settings: %s", exc)
+            self.tty.paragraph("THE CHANGE COULD NOT BE SAVED, SO IT LASTS ONLY UNTIL THE STATION "
+                               "RESTARTS.")
+            return False
+        log.info("settings changed at the Teletype: %s", ", ".join(f"{s}.{k}" for s, k in updates))
+        return True
+
+
+class TelexSettings:
+    def __init__(self, menu: SettingsMenu):
+        self.menu = menu
+        self.station = menu.station
+        self.tty = menu.tty
+        self.config = menu.config
+        self.t = self.config["telex"]
+
+    @property
+    def client(self) -> TelexClient | None:
+        return self.station.services.get("telex")
+
+    @property
+    def directory(self) -> Directory:
+        services = self.station.services
+        if "telex_directory" not in services:
+            services["telex_directory"] = Directory.for_config(self.config)
+        return services["telex_directory"]
+
+    def joined(self) -> bool:
+        return bool(normal_number(self.t["number"]) and self.t["key"])
+
+    def ask(self, prompt: str) -> str | None:
+        return self.menu.ask(prompt)
+
+    def run(self) -> None:
+        tty, t = self.tty, self.t
+        actions = {"J": self.join, "W": self.who_may_send, "P": lambda: self.edit_list("approved"),
+                   "B": lambda: self.edit_list("block"), "E": self.listing, "Q": self.quiet_hours,
+                   "A": self.identity, "D": self.edit_directory, "O": self.on_off, "S": self.status}
+        while True:
+            tty.newline()
+            if self.joined():
+                tty.line(f"TELEX SETTINGS  {show_number(normal_number(t['number']))}  {t['answerback']}")
+            else:
+                tty.line("TELEX SETTINGS  NOT ON THE NETWORK")
+                tty.line("  J  JOIN THE NETWORK")
+            tty.line(f"  W  WHO MAY SEND: {ACCEPT_WORDS.get(t['accept'], 'OPEN')}")
+            tty.line(f"  P  APPROVED LIST: {len(t['approved'])}")
+            tty.line(f"  B  BLOCK LIST: {len(t['block'])}")
+            tty.line(f"  E  LISTED FOR DIRECTORY ENQUIRY: {'YES' if t['listed'] else 'NO'}")
+            tty.line(f"  Q  QUIET HOURS: {t['quiet_hours'] or 'NONE'}")
+            if self.joined():
+                tty.line("  A  ANSWERBACK, NAME AND PLACE")
+            tty.line("  D  DIRECTORY NOTES AND REMOVALS")
+            tty.line(f"  O  TELEX AT THIS STATION: {'ON' if t['enabled'] else 'OFF'}")
+            if self.joined():
+                tty.line("  S  STATUS AT THE EXCHANGE")
+            choice = (self.ask("CHOICE, OR CAR RET TO GO BACK: ") or "")[:1]
+            if not choice:
+                return
+            action = actions.get(choice)
+            if action is None or (choice == "J" and self.joined()) or \
+                    (choice in "AS" and not self.joined()):
+                tty.line("NOT UNDERSTOOD.")
+                continue
+            action()
+
+    # Applying changes
+
+    def changed(self, updates: dict[tuple[str, str], object]) -> None:
+        """Save [telex] settings, and tell the mailroom and the exchange."""
+        self.menu.save(updates)
+        mail = self.station.mail
+        if mail is not None:
+            mail.reload()
+        if self.client is not None:
+            try:
+                self.client.profile(profile_settings(self.config))
+            except TelexError as exc:
+                log.warning("telex: settings not sent yet: %s", exc)
+                self.tty.paragraph("SAVED HERE. THE EXCHANGE CANNOT BE REACHED NOW; IT WILL BE "
+                                   "TOLD WHEN IT CAN.")
+                return
+        self.tty.line("SAVED.")
+
+    def switch(self, on: bool) -> None:
+        """Start or stop telex at this station, without a restart."""
+        station, services = self.station, self.station.services
+        if station.mail is not None:
+            station.remove_lookup(station.mail)
+            station.mail = None
+        services.pop("telex", None)
+        client = TelexClient.from_config(self.config) if on else None
+        if client is not None:
+            services["telex"] = client
+            station.mail = Mailroom(self.config, client, self.directory)
+            station.add_lookup(station.mail)
+        station.set_program("telex", client is not None)
+        own = self.config["station"]["answerback"]
+        self.tty.answerback = own or (self.t["answerback"] if client else "") or \
+            self.config["station"]["name"]
+
+    # The settings
+
+    def join(self) -> None:
+        tty = self.tty
+        tty.line("TELEX AREA CODES:")
+        for code, region in AREAS.items():
+            tty.line(f"  {code}  {region}")
+        area = (self.ask("AREA CODE FOR THIS STATION: ") or "").replace(" ", "")
+        if area not in AREAS:
+            tty.line("NO SUCH AREA CODE. NOTHING CHANGED.")
+            return
+        name_now = self.t["name"] or self.config["station"]["name"]
+        place_now = self.t["place"] or self.config["weather"]["place"]
+        name = self.ask(f"NAME FOR DIRECTORY ENQUIRY, OR CAR RET FOR {name_now}: ")
+        if name is None:
+            return
+        place = self.ask(f"PLACE, OR CAR RET FOR {place_now or 'NONE'}: ")
+        if place is None:
+            return
+        profile = {**profile_settings(self.config), "name": name or name_now,
+                   "place": place or place_now, "answerback": ""}
+        tty.line("ASKING THE EXCHANGE FOR A NUMBER...")
+        try:
+            record = TelexClient(exchange_url(self.config)).join(area, profile)
+        except TelexError as exc:
+            tty.paragraph(f"COULD NOT JOIN: {str(exc).upper()}")
+            return
+        number = show_number(record["number"])
+        updates = {("telex", "number"): number, ("telex", "key"): record["key"],
+                   ("telex", "answerback"): record["answerback"], ("telex", "enabled"): True}
+        if name:
+            updates[("telex", "name")] = clean_text(name, 40)
+        if place:
+            updates[("telex", "place")] = clean_text(place, 40)
+        self.menu.save(updates)
+        self.switch(True)
+        tty.paragraph(f"THIS STATION IS NOW TELEX {number}, ANSWERBACK {record['answerback']}. "
+                      "TELEX IS ON THE MENU.")
+        tty.ring("done")
+
+    def who_may_send(self) -> None:
+        tty = self.tty
+        tty.line("WHO MAY SEND TELEXES TO THIS STATION:")
+        tty.line("  O  ANYONE (2 A DAY FROM STATIONS NOT WRITTEN TO)")
+        tty.line("  K  ONLY STATIONS THIS ONE HAS WRITTEN TO, AND THE APPROVED LIST")
+        tty.line("  A  ONLY THE APPROVED LIST")
+        choice = (self.ask("CHOICE: ") or "")[:1]
+        accept = {"O": "open", "K": "known", "A": "approved"}.get(choice)
+        if accept is None:
+            tty.line("NOTHING CHANGED.")
+            return
+        self.changed({("telex", "accept"): accept})
+
+    def answerback_of(self, number: str) -> str | None:
+        """The station's answerback, '' if it cannot be checked now, None if
+        there is no such station."""
+        known = self.directory.entries.get(number, {}).get("answerback", "")
+        if self.client is None:
+            return known
+        try:
+            found = self.client.status([number])
+        except TelexError:
+            return known
+        return found[number]["answerback"] if number in found else None
+
+    def edit_list(self, field: str) -> None:
+        tty = self.tty
+        other = "block" if field == "approved" else "approved"
+        title = "APPROVED LIST" if field == "approved" else "BLOCK LIST"
+        while True:
+            numbers = [n for n in (normal_number(x) for x in self.t[field]) if n]
+            tty.newline()
+            tty.line(f"{title}  {len(numbers)}")
+            for n in numbers:
+                answerback = self.directory.entries.get(n, {}).get("answerback", "")
+                tty.line(f"  {show_number(n)}  {answerback}".rstrip())
+            last = self.station.mail.last_sender if self.station.mail is not None else None
+            options = "A ADD  R REMOVE"
+            if field == "block" and last:
+                options += "  L BLOCK THE LAST SENDER"
+            choice = (self.ask(f"{options}, OR CAR RET: ") or "")[:1]
+            if not choice:
+                return
+            if choice == "L" and field == "block" and last:
+                number = last[0]
+                tty.line(f"LAST SENDER: {show_number(number)}  {last[1]}")
+            elif choice in "AR":
+                number = normal_number(self.ask("NUMBER: ") or "")
+                if number is None:
+                    tty.line("A TELEX NUMBER IS 7 FIGURES, LIKE 910 4271.")
+                    continue
+            else:
+                tty.line("NOT UNDERSTOOD.")
+                continue
+            if choice == "R":
+                if number not in numbers:
+                    tty.line("THAT NUMBER IS NOT ON THE LIST.")
+                    continue
+                numbers.remove(number)
+                self.changed({("telex", field): [show_number(n) for n in numbers]})
+                continue
+            if number == normal_number(self.t["number"]):
+                tty.line("THAT IS THIS STATION'S OWN NUMBER.")
+                continue
+            if choice == "A":
+                answerback = self.answerback_of(number)
+                if answerback is None:
+                    tty.line("NP  NO SUCH NUMBER. NOTHING CHANGED.")
+                    continue
+                if answerback:
+                    tty.line(answerback)  # so the operator can see it is the right station
+            if number not in numbers:
+                numbers.append(number)
+            others = [n for n in (normal_number(x) for x in self.t[other]) if n and n != number]
+            self.changed({("telex", field): [show_number(n) for n in numbers],
+                          ("telex", other): [show_number(n) for n in others]})
+
+    def listing(self) -> None:
+        answer = (self.ask("LISTED FOR DIRECTORY ENQUIRY? TYPE YES OR NO: ") or "")[:1]
+        if answer not in ("Y", "N"):
+            self.tty.line("NOTHING CHANGED.")
+            return
+        self.changed({("telex", "listed"): answer == "Y"})
+
+    def quiet_hours(self) -> None:
+        self.tty.paragraph("DURING QUIET HOURS TELEXES WAIT, AND CALLERS ARE TOLD ABS (ABSENT).")
+        answer = self.ask("QUIET HOURS, LIKE 22:00-07:00, OR NONE: ")
+        if answer is None:
+            return
+        hours = quiet_hours_text(answer)
+        if hours is None:
+            self.tty.line("NOT UNDERSTOOD. NOTHING CHANGED.")
+            return
+        self.changed({("telex", "quiet_hours"): hours})
+
+    def identity(self) -> None:
+        tty, t = self.tty, self.t
+        number = normal_number(t["number"])
+        tty.line(f"ANSWERBACK  {t['answerback']}")
+        tty.line(f"NAME        {t['name'] or self.config['station']['name']}")
+        tty.line(f"PLACE       {t['place'] or self.config['weather']['place'] or 'NONE'}")
+        tty.line("TYPE A NEW ONE, OR CAR RET TO KEEP EACH.")
+        answerback = self.ask(f"ANSWERBACK (UP TO 20, STARTING {number[3:]}): ")
+        if answerback is None:
+            return
+        name = self.ask("NAME: ")
+        if name is None:
+            return
+        place = self.ask("PLACE: ")
+        if place is None:
+            return
+        updates = {}
+        if answerback:
+            updates[("telex", "answerback")] = clean_answerback(answerback, number)
+        if name:
+            updates[("telex", "name")] = clean_text(name, 40)
+        if place:
+            updates[("telex", "place")] = clean_text(place, 40)
+        if not updates:
+            tty.line("NOTHING CHANGED.")
+            return
+        self.changed(updates)
+        if self.client is not None:
+            self.client.answerback = t["answerback"]
+        if not self.config["station"]["answerback"]:
+            tty.answerback = t["answerback"]  # WRU answers with the new one
+        tty.line(f"ANSWERBACK NOW {t['answerback']}")
+
+    def edit_directory(self) -> None:
+        tty = self.tty
+        if not print_directory(tty, self.directory, self.client):
+            return
+        choice = (self.ask("N NOTE  R REMOVE, OR CAR RET: ") or "")[:1]
+        if choice not in ("N", "R"):
+            return
+        number = normal_number(self.ask("NUMBER: ") or "")
+        if number is None or number not in self.directory.entries:
+            tty.line("THAT NUMBER IS NOT IN THE DIRECTORY.")
+            return
+        if choice == "N":
+            note = self.ask("NOTE, SEEN ONLY IN THIS DIRECTORY (CAR RET CLEARS IT): ")
+            if note is None:
+                return
+            self.directory.note(number, clean_text(note, 30))
+            tty.line("NOTE SAVED.")
+        else:
+            self.directory.remove(number)
+            tty.line("REMOVED.")
+
+    def on_off(self) -> None:
+        on = not self.t["enabled"]
+        if on and not self.joined():
+            self.menu.save({("telex", "enabled"): True})
+            self.tty.line("TELEX IS ON. JOIN THE NETWORK (J) TO USE IT.")
+            return
+        self.menu.save({("telex", "enabled"): on})
+        self.switch(on)
+        self.tty.paragraph("TELEX IS ON: IT IS ON THE MENU, AND TELEXES PRINT HERE." if on else
+                           "TELEX IS OFF: IT IS OFF THE MENU, AND TELEXES WAIT AT THE EXCHANGE "
+                           "(UP TO 7 DAYS).")
+
+    def status(self) -> None:
+        tty = self.tty
+        client = self.client or TelexClient.from_config({**self.config,
+                                                         "telex": {**self.t, "enabled": True}})
+        try:
+            me = client.whoami()
+        except TelexError as exc:
+            tty.paragraph(f"THE EXCHANGE DID NOT ANSWER: {str(exc).upper()}")
+            return
+        tty.line(f"TELEX {show_number(me['number'])}  {me['answerback']}")
+        tty.line(f"NAME {me['name']}, PLACE {me['place'] or 'NONE'}")
+        tty.line(f"{'LISTED' if me['listed'] else 'NOT LISTED'}; WHO MAY SEND: "
+                 f"{ACCEPT_WORDS.get(me['accept'], me['accept'].upper())}")
+        tty.line(f"APPROVED {len(me['approved'])}, BLOCKED {len(me['block'])}")
+        problem = self.station.mail.problem if self.station.mail is not None else ""
+        if problem:
+            tty.paragraph(f"LAST PROBLEM: {problem.upper()}")

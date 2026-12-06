@@ -106,12 +106,10 @@ class LongPhotoTests(unittest.TestCase):
         self.run_menu(["LONG PHOTO"])
         self.assertEqual(self.runs, [True])
 
-    def test_longphoto_needs_the_operator_code(self):
-        out = self.run_menu(["LONGPHOTO", "GUESS"], operator_code="TTY1")
-        self.assertEqual(self.runs, [])
-        self.assertIn("NOT UNDERSTOOD.", out)
-        self.run_menu(["LONGPHOTO", "TTY1"], operator_code="TTY1")
+    def test_longphoto_is_a_secret_menu_item_with_no_code(self):
+        out = self.run_menu(["LONGPHOTO"], operator_code="TTY1")
         self.assertEqual(self.runs, [True])
+        self.assertNotIn("OPERATOR CODE", out)
 
     def test_visitors_photo_is_not_long(self):
         self.run_menu(["P", "P"])

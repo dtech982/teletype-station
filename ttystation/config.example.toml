@@ -23,10 +23,12 @@ sim_speed = 1.0         # simulator only: 1.0 is real speed, 2.0 twice as fast, 
 
 [station]
 name = "TELETYPE STATION"
-answerback = ""   # the reply to WRU (who are you), up to 20 characters; empty: the name above
-operator_code = "" # if set, typing UPDATE at the menu asks for this code first (letters and figures)
+answerback = ""   # the reply to WRU (who are you), up to 20 characters; empty: the telex answerback, or the name above
+operator_code = "" # opens SETTINGS, and installing an update, at the Teletype (letters and figures).
+                    # Set here or with `ttystation setup` only; with none, both stay locked.
 # Programs that are switched on. Remove a name to hide it.
 programs = ["about", "news", "weather", "telegram", "photo", "hangman", "guess", "banner", "baudot"]
+# TELEX joins the menu by itself once the station is on the telex network ([telex] below).
 # Main menu, in order: a program name, or a submenu { key, title, programs }.
 # A short main menu prints faster. A submenu left with one program shows that
 # program directly; programs not listed here go at the end of the main menu.
@@ -34,6 +36,7 @@ menu = [
   "about",
   { key = "N", title = "NEWS AND WEATHER", programs = ["news", "weather"] },
   "telegram",
+  "telex",
   { key = "P", title = "PRINT SOMETHING TO TAKE HOME", programs = ["photo", "banner", "baudot"] },
   { key = "G", title = "GAMES", programs = ["hangman", "guess"] },
 ]
@@ -138,6 +141,29 @@ bulletins = true
 time_check = true
 line_test = "09:00"       # "" for none
 quiet_hours = "22:00-07:00"  # nothing prints then; "" to print day and night
+
+# Telexes between Teletype stations. Join once with
+#   ttystation telex join
+# which asks for the area and fills in number, key and answerback below.
+# TELEX on the menu then dials other stations, and telexes for this station
+# print as they arrive.
+[telex]
+enabled = true
+number = ""             # e.g. "910 4271"; empty: not on the network
+key = ""                # this station's secret key, written by `telex join`. Never commit it.
+answerback = ""         # e.g. "4271 MUSEUM SEA": up to 20 characters, starting with the last 4 figures
+name = ""               # for directory enquiries; empty: station.name
+place = ""              # e.g. "SEATTLE, WASH."; empty: weather.place
+listed = true           # false: only stations given the number can find it
+accept = "open"         # who may send: "open" (anyone; 2 a day from strangers),
+                        # "known" (stations this one has written to, and approved)
+                        # or "approved" (the approved list only)
+approved = []           # numbers always accepted, e.g. ["910 4271"]
+block = []              # numbers whose telexes are never printed (the sender is not told)
+quiet_hours = ""        # e.g. "22:00-07:00": telexes wait until morning; "" prints any time
+directory_file = "telex-directory.json"  # this station's own directory, next to config.toml
+url = ""                # the exchange; empty: the same site as relay.url
+poll_seconds = 120      # how often the exchange is checked for telexes
 
 [photo]
 wait_minutes = 10       # how long a pairing code stays good

@@ -18,6 +18,7 @@ from __future__ import annotations
 
 import getpass
 import json
+import re
 import time
 import urllib.parse
 from pathlib import Path
@@ -216,6 +217,14 @@ class Setup:
         name = sanitize(name, charset).strip()
         if name:
             self.updates[("station", "name")] = name
+
+        current = str(cfg["station"].get("operator_code", "")).strip()
+        code = self.ask("\nOperator code: opens SETTINGS at the Teletype (type SETTINGS at the menu),\n"
+                        "and is needed to install updates from it. Letters and figures, set here only\n"
+                        f"[{'Enter keeps the current one' if current else 'Enter for none'}]:")
+        code = re.sub(r"[^A-Za-z0-9]", "", code).upper()
+        if code:
+            self.updates[("station", "operator_code")] = code
 
         if "weather" in cfg["station"]["programs"]:
             self.choose_place()

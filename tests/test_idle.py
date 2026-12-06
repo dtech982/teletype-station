@@ -238,7 +238,7 @@ class StationIdleTests(unittest.TestCase):
         with mock.patch("ttystation.terminal.BREAK_SETTLE", 0):
             config_tty = {"stop_on_break": True}
             out = self.run_break(typed, link_items, config_tty)
-        self.assertIn("--- WIRE STOPPED ---", out)
+        self.assertIn("--- PRINTING STOPPED ---", out)
         self.assertGreater(out.count("TYPE A LETTER, THEN CAR RET."), 1)
 
     def run_break(self, typed, items, tty_options):

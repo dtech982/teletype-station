@@ -10,6 +10,8 @@ only makes outgoing requests.
     GET  /api/jobs?code=K7HX               POST /api/station  {"action": "poll", "code"}
     POST /api/stop   {"code"}              POST /api/station  {"action": "report", "code", "state"}
 
+    Telex between stations (see exchange.py):   POST /api/telex
+
 Storage is Upstash Redis. A code's record holds its state and, once sent, the
 art text; it expires by itself and the text is dropped when printing ends.
 Images never reach the relay.
@@ -229,7 +231,8 @@ class Relay:
 
 # ── HTTP ─────────────────────────────────────────────────────────────────────
 
-ROUTES = {"/api/info": "info", "/api/jobs": "jobs", "/api/stop": "stop", "/api/station": "station"}
+ROUTES = {"/api/info": "info", "/api/jobs": "jobs", "/api/stop": "stop", "/api/station": "station",
+          "/api/telex": "telex"}
 
 
 def handle(relay: Relay | None, station_token: str | None, method: str, path: str,
@@ -261,6 +264,9 @@ def handle(relay: Relay | None, station_token: str | None, method: str, path: st
             return 200, relay.submit(ip, data.get("code"), data.get("text"))
         if route == "stop" and method == "POST":
             return 200, relay.stop(ip, data.get("code"))
+        if route == "telex" and method == "POST":  # the telex exchange between stations
+            from .exchange import Exchange
+            return 200, Exchange(relay.store, relay.clock).handle(data, headers, ip, station_token)
         if route == "station" and method == "POST":
             supplied = headers.get("authorization", "").removeprefix("Bearer ").strip()
             if not hmac.compare_digest(supplied.encode(), station_token.encode()):

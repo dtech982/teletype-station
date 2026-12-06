@@ -211,7 +211,24 @@ def check_internet(config: dict) -> list[Result]:
     elif "photo" in config["station"]["programs"]:
         out.append(Result(INFO, "No relay token: phones must be on the station's Wi-Fi to send photos",
                           "Optional: set relay.token (see the README)."))
-    return out
+    return out + check_telex(config)
+
+
+def check_telex(config: dict) -> list[Result]:
+    from .telex import TelexClient, TelexError, show_number
+    if not config["telex"]["enabled"]:
+        return []
+    client = TelexClient.from_config(config)
+    if client is None:
+        return [Result(INFO, "Not on the telex network", "Optional: ttystation telex join")]
+    try:
+        me = client.whoami()
+    except TelexError as exc:
+        fix = ("The number and key in [telex] do not match the exchange: check them, or empty "
+               "both and join again for a new number." if exc.status == 401 else
+               "Check the internet connection. Telexes wait at the exchange meanwhile.")
+        return [Result(WARN, f"Telex network not usable: {exc}", fix)]
+    return [Result(OK, f"On the telex network as {show_number(me['number'])} ({me['answerback']})")]
 
 
 def sections(config: dict, path: Path | None, offline: bool = False,

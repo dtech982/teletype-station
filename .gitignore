@@ -12,3 +12,6 @@ cache/
 .setup-progress.json
 *.bak
 *.broken
+
+# A station's own telex directory (its contacts and notes)
+telex-directory.json
