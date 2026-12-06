@@ -12,7 +12,7 @@ from contextlib import contextmanager
 from typing import Callable, Protocol
 
 from .baudot import WRU
-from .text import sanitize
+from .text import sanitize, strip_controls
 
 # A Model 15 at 60 WPM: 7.42 signal units per character at 45.45 baud.
 CHAR_TIME = 7.42 / 45.45
@@ -50,6 +50,9 @@ ECHO_LOOKAHEAD = 4  # a code this near the front of the expected echo is echo
 ECHO_PROOF = 3      # matched codes before a CAR RET can be taken for echo
 CR_CODE = 0x08      # CAR RET in Baudot
 BLANK_CODE = 0x00   # what CAR RET often becomes when pressed mid-character (see _return_pressed)
+
+
+MAX_INPUT = 500  # characters kept from one typed line (about 7 lines of paper)
 
 
 class PrintStopped(Exception):
@@ -478,9 +481,10 @@ class Teletype:
             self.newline()
 
     def paragraph(self, text: str, indent: str = "", subsequent_indent: str | None = None) -> None:
-        """Word-wrap text to the platen width."""
+        """Word-wrap text to the platen width. A paragraph is words only: any
+        BELL or line-ending code in it (from a feed, say) is not passed on."""
         self.start_line()
-        clean = sanitize(text, self.charset)
+        clean = sanitize(strip_controls(text), self.charset)
         sub = indent if subsequent_indent is None else subsequent_indent
         for row in textwrap.wrap(clean, self.width, initial_indent=indent, subsequent_indent=sub) or [""]:
             self.line(row)
@@ -571,6 +575,8 @@ class Teletype:
                     break
                 if ch in "\n\a\x00":
                     continue  # LINE FEED fed the paper; BELL rang; BLANK prints nothing
+                if len(chars) >= MAX_INPUT:
+                    continue  # a line this long is a stuck key, or mischief
                 chars.append(ch)
                 if self.echo_input:
                     self.write(ch)

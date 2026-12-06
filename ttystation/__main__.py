@@ -372,7 +372,22 @@ def main(argv: list[str] | None = None) -> int:
     notice = startup_notice(config, args.sim)
     if notice:
         print(notice, file=sys.stderr)
-    tty = build_teletype(config, force_sim=args.sim, fast=args.fast)
+    if args.command == "station":
+        config["runtime"] = {"config_path": path, "photo_url": None, "argv": argv}
+    from . import trial
+    trying = args.command == "station" and trial.pending(config)
+    try:
+        tty = build_teletype(config, force_sim=args.sim, fast=args.fast)
+    except (Exception, SystemExit):
+        if not trying:
+            raise
+        trial.restore(config)  # new machine settings that do not even open: put back the old
+        from .update import restart
+        return restart(argv)
+    if trying and not trial.confirm(tty, config):
+        tty.close()
+        from .update import restart
+        return restart(argv)
 
     try:
         if args.command == "station":
@@ -388,7 +403,7 @@ def main(argv: list[str] | None = None) -> int:
                 services["telex_directory"] = Directory.for_config(config)
                 mail = Mailroom(config, telex, services["telex_directory"])
             # For DOCTOR typed at the menu: what the running station has set up.
-            config["runtime"] = {"config_path": path, "photo_url": services.get("url")}
+            config["runtime"]["photo_url"] = services.get("url")
             programs = load_programs(config, services)
             idle = None
             if config["idle"]["enabled"] and "news" in config["station"]["programs"] \

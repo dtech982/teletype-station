@@ -143,8 +143,13 @@ class Station:
                 return answer
             printed = False
             try:
-                for lookup in self.lookups:
-                    printed = lookup.run(self.tty, self.last_input) or printed
+                for lookup in list(self.lookups):
+                    try:
+                        printed = lookup.run(self.tty, self.last_input) or printed
+                    except PrintStopped:
+                        raise
+                    except Exception:  # one faulty look-up must not stop the station
+                        log.exception("%s failed while the menu waited", type(lookup).__name__)
             except PrintStopped as stop:
                 if not stopped_by_visitor(stop):
                     raise

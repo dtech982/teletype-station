@@ -82,6 +82,9 @@ SEND = (30, 3600)               # telexes a station sends per hour
 SEND_TO = (10, 3600)            # from one station to one other per hour
 STRANGER = (2, 86400)           # to a station that has never written to the sender
 LOOKUP = (60, 3600)             # dials and enquiries per station per hour
+BAD_LOGIN = (20, 600)           # wrong numbers or keys per address: no guessing at scale
+REQUESTS = (900, 3600)          # everything one station asks, per hour (polling is ~30)
+MAX_DIRECTORY = 5000            # listed stations; past this, new stations join unlisted
 
 
 def key_hash(key: str) -> str:
@@ -176,7 +179,7 @@ class Exchange:
     def _list(self, record: dict | None, number: str) -> None:
         """Keep the public directory in step: listed stations only."""
         directory = self._get("directory", {})
-        if record and record["listed"]:
+        if record and record["listed"] and (number in directory or len(directory) < MAX_DIRECTORY):
             directory[number] = {k: record[k] for k in ("answerback", "name", "place")}
         else:
             directory.pop(number, None)
@@ -206,7 +209,15 @@ class Exchange:
             if not owner_token or not hmac.compare_digest(supplied.encode(), owner_token.encode()):
                 raise JobError(401, "Only the exchange's owner can remove a station.")
             return self.remove(data.get("number"))
-        me = self.login(headers)
+        if self.limiter.over("bad-login", ip, BAD_LOGIN):
+            raise JobError(429, "Too many failed logins from this address. Please wait a while.")
+        try:
+            me = self.login(headers)
+        except JobError:
+            self.limiter.hit("bad-login", ip, BAD_LOGIN)
+            raise
+        if self.limiter.hit("requests", me["number"], REQUESTS):
+            raise JobError(429, "Too many requests from this station. Please wait a while.")
         if action == "whoami":
             return self.public(me)
         if action == "profile":
@@ -260,7 +271,7 @@ class Exchange:
         if area not in AREAS:
             raise JobError(400, f"Choose an area code: {', '.join(AREAS)}.")
         key = data.get("key")
-        if not isinstance(key, str) or len(key) < 20:
+        if not isinstance(key, str) or not 20 <= len(key) <= 200:
             raise JobError(400, "The station key is missing or too short.")
         if self.limiter.hit("join", ip, JOIN):
             raise JobError(429, "Too many new stations from this address today.")

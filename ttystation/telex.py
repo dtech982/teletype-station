@@ -28,7 +28,7 @@ from datetime import datetime
 from pathlib import Path
 from typing import Callable
 
-from .exchange import AREAS, default_answerback, normal_number
+from .exchange import AREAS, MAX_ANSWERBACK, clean_message, clean_text, default_answerback, normal_number
 from .terminal import PrintStopped, Teletype
 from .text import stamp
 
@@ -151,9 +151,16 @@ class Directory:
         self._lock = threading.Lock()
         try:
             data = json.loads(path.read_text())
-            self.entries: dict[str, dict] = data if isinstance(data, dict) else {}
         except (OSError, ValueError):
-            self.entries = {}
+            data = {}
+        self.entries: dict[str, dict] = {}
+        for number, entry in (data.items() if isinstance(data, dict) else []):
+            if normal_number(number) == number and isinstance(entry, dict):
+                last = entry.get("last")
+                self.entries[number] = {
+                    "answerback": clean_text(entry.get("answerback"), MAX_ANSWERBACK),
+                    "note": clean_text(entry.get("note"), 30),
+                    "last": last if isinstance(last, (int, float)) and not isinstance(last, bool) else 0}
 
     @classmethod
     def for_config(cls, config: dict) -> Directory:
@@ -203,12 +210,47 @@ class Directory:
             return sorted(self.entries.items(), key=lambda kv: -kv[1].get("last", 0))
 
 
+def checked_item(item: object) -> dict | None:
+    """An item from the exchange, as this station will print it: every field
+    checked and cleaned, so whatever answers at the exchange's address can
+    print only letters and figures (no bells, no line codes), and a malformed
+    item is dropped rather than stopping the station. None: drop it."""
+    if not isinstance(item, dict):
+        return None
+    number = item.get("number")
+    if not isinstance(number, int) or isinstance(number, bool) or number < 1:
+        return None
+    when = item.get("sent") if item.get("type") == "message" else item.get("printed")
+    when = when if isinstance(when, (int, float)) and not isinstance(when, bool) and \
+        0 < when < 1e10 else None
+    if item.get("type") == "message":
+        sender, to = normal_number(item.get("from")), normal_number(item.get("to"))
+        text = clean_message(item.get("text"))
+        if not (sender and to and text):
+            return None
+        return {"type": "message", "number": number, "from": sender, "to": to, "text": text,
+                "from_answerback": clean_text(item.get("from_answerback"), MAX_ANSWERBACK),
+                "to_answerback": clean_text(item.get("to_answerback"), MAX_ANSWERBACK),
+                "sent": when}
+    if item.get("type") == "receipt":
+        to, about = normal_number(item.get("to")), item.get("about")
+        if not to or not isinstance(about, int) or isinstance(about, bool) or not 0 < about < 10**9:
+            return None
+        return {"type": "receipt", "number": number, "to": to, "about": about,
+                "to_answerback": clean_text(item.get("to_answerback"), MAX_ANSWERBACK),
+                "printed": when}
+    return None
+
+
 def telex_header(item: dict, mine: str) -> list[str]:
     """The lines a telex opens with, as the receiving machine prints them."""
     sent = datetime.fromtimestamp(item["sent"]) if item.get("sent") else datetime.now()
     return [f"ZCZC {item['number']:04d}  {stamp(sent)}",
             f"FROM {show_number(item['from'])}  {item.get('from_answerback', '')}".rstrip(),
             f"TO   {show_number(item['to'])}  {item.get('to_answerback') or mine}".rstrip()]
+
+
+PAGE = 50  # at most this many items are taken from one answer
 
 
 class Mailroom:
@@ -285,16 +327,26 @@ class Mailroom:
             absent = self.is_quiet_time(self.now())
             for _ in range(20):  # catch up a backlog, a page at a time
                 reply = self.client.inbox(self._after, absent)
-                latest = reply["latest"]
+                latest = reply.get("latest") if isinstance(reply, dict) else None
+                raw = reply.get("items") if isinstance(reply, dict) else None
+                if not isinstance(latest, int) or not isinstance(raw, list):
+                    raise TelexError("the exchange sent an answer this station cannot read")
+                raw = raw[:PAGE]
                 with self._lock:
                     if latest < self._after:  # the exchange started its numbers again
                         self._after = 0
                         continue
-                    for item in reply["items"]:
-                        if item["number"] not in self._queued:
+                    numbers = [i["number"] for i in raw if isinstance(i, dict)
+                               and isinstance(i.get("number"), int) and i["number"] > self._after]
+                    for original in raw:
+                        item = checked_item(original)
+                        if item is None:
+                            log.warning("telex: an item from the exchange was not printed: %.200r",
+                                        original)
+                            continue
+                        if item["number"] not in self._queued and item["number"] > self._after:
                             self._queued.add(item["number"])
                             self._queue.append(item)
-                    numbers = [item["number"] for item in reply["items"]]
                     self._after = max(numbers) if numbers else min(latest, self._after + 10)
                     if not self._queue:
                         self._save_after()

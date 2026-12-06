@@ -49,9 +49,19 @@ _TAG = re.compile(r"<[^>]+>")
 _SPACES = re.compile(r"\s+")
 
 
+_CONTROLS = re.compile(r"[\x00-\x1f\x7f-\x9f]")
+
+
+def strip_controls(text: str) -> str:
+    """Text from outside (feeds, forecasts, other stations) as plain words:
+    control characters such as BELL or a bare carriage return become spaces,
+    so they can neither ring the bell nor print over a line."""
+    return _CONTROLS.sub(" ", text or "")
+
+
 def clean_html(text: str) -> str:
     text = _TAG.sub(" ", text or "")
-    text = html.unescape(text)
+    text = strip_controls(html.unescape(text))
     return _SPACES.sub(" ", text).strip()
 
 

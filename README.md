@@ -112,16 +112,72 @@ then the operator code. SETTINGS stays locked until an operator code is set.
 ```
 SETTINGS
   T  TELEX
+  S  ALL SETTINGS, SECTION BY SECTION
+  P  PROGRAMS AND MENU
+  W  WEATHER PLACE
+  N  NEWS WIRES
+  M  MACHINE: PORT, CALIBRATION, LINE TESTS
+  G  LOG: THE LATEST ENTRIES
   U  UPDATE THE SOFTWARE
   C  STATION CHECK
   L  LONG PHOTO PRINT
+  R  RESTART THE STATION
 ```
 
-TELEX holds every telex setting (see [Telex](#telex-station-to-station)):
-joining the network, who may send, the approved and block lists (with BLOCK THE
-LAST SENDER), listing, quiet hours, the answerback, name and place, directory
-notes and removals, telex on or off, and the station's status at the exchange.
-Changes are saved to `config.toml` and take effect at once, with no restart.
+The Teletype is meant to be the whole terminal for its computer. Every setting
+in `config.toml` can be read and changed from SETTINGS, with these exceptions:
+
+- **Installing** (`ttystation setup`, the one-line installer, and
+  `ttystation service install`) is done on the computer, which needs a screen
+  and keyboard for that anyway. Everything the installer asks can be changed
+  later at the Teletype.
+- **The operator code** is set on the computer only, so a person at the
+  Teletype cannot change it. It is never printed. It shows as SET or NOT SET.
+- **The relay token** has lowercase letters, which a Teletype cannot type. It
+  can be cleared at the Teletype, but it must be set on the computer.
+- **File locations** (log, cache, calibration and directory files) are not
+  moved from the Teletype.
+
+What each entry does:
+
+- **TELEX** has every telex setting (see [Telex](#telex-station-to-station)):
+  joining the network, who may send, the approved and block lists (with BLOCK
+  THE LAST SENDER), listing, quiet hours, the answerback, name and place,
+  directory notes and removals, telex on or off, and the station's status at
+  the exchange. A station with a relay token can also remove a station from
+  the network as its owner.
+- **ALL SETTINGS** goes through `config.toml` section by section. Each setting
+  prints its explanation from `config.example.toml`. A new value is checked
+  before it is saved: numbers must be in range, choices must be on the list,
+  web addresses must start with `http://` or `https://`, and times must be real times.
+  Comments in `config.toml` are kept. Settings that apply at once say so.
+  Settings that need a restart offer one.
+- **PROGRAMS AND MENU** switches programs on and off and changes the menu
+  order and submenus. A menu with two entries on one letter is refused.
+- **WEATHER PLACE** looks up a US town and saves its position for the
+  forecast.
+- **NEWS WIRES** adds wires from a list or by address (each new wire is
+  fetched once to check it works), and removes or reorders them. It also
+  chooses the wires that idle mode follows.
+- **MACHINE** picks the serial port, runs calibration on the paper, and runs
+  the line tests. Measured values go to `calibration.toml`.
+- **LOG** prints the last 15 lines of the station log. The operator code,
+  telex key and relay token are replaced with (HIDDEN).
+- **RESTART** restarts the station, for example to use settings that need it.
+
+**Machine settings are tried first.** A wrong port, speed or code could leave
+the Teletype printing gibberish, with no screen to fix it from. So, as a
+computer does with new display settings, the station saves a copy of its
+settings, restarts with the change, and asks for OK on the Teletype. If OK is
+not typed within 60 seconds, it puts the old settings back by itself and
+restarts again.
+
+**Typed and downloaded text is checked.** Answers typed at the Teletype are
+limited to 500 characters and never run as commands. Text from outside the
+station (news, forecasts, telexes from other stations) has control
+characters removed, so it cannot ring the bell or print over a line. The
+station works without a shell, `eval` or pickle. The telex exchange limits
+failed logins per address, requests per station, and the directory size.
 
 **Updating from the computer.**
 
@@ -720,6 +776,9 @@ ttystation/
   doctor.py       ttystation doctor
   configcheck.py  Checks settings for misspellings and wrong values
   tomledit.py     Changes config.toml values, keeping comments
+  settings.py     SETTINGS at the Teletype: the menu and telex settings
+  settings_editor.py  Every other setting at the Teletype, checked before saving
+  trial.py        Machine changes tried first, put back if not confirmed
   ports.py        Finding and opening the interface's serial port
   service.py      Unattended running: supervisor, and macOS/Linux/Windows services
 scripts/          One-line installers (also served at teletype-station.vercel.app)

@@ -52,33 +52,54 @@ class SettingsMenu:
         return self.tty.read_line(prompt, timeout=TIMEOUT)
 
     def run(self) -> None:
+        from .settings_editor import (AllSettings, Machine, NewsWires, ProgramsAndMenu, Screens,
+                                      WeatherPlace, print_log)
         tty = self.tty
         photo = any(getattr(p, "name", "") == "photo" for p in self.station.programs)
+        screens = {"T": lambda: TelexSettings(self).run(), "S": lambda: AllSettings(self).run(),
+                   "P": lambda: ProgramsAndMenu(self).run(), "W": lambda: WeatherPlace(self).run(),
+                   "N": lambda: NewsWires(self).run(), "M": lambda: Machine(self).run(),
+                   "G": lambda: print_log(Screens(self)), "U": self.station.update_software,
+                   "C": self.station.doctor, "R": lambda: self.restart(Screens(self))}
+        if photo:
+            screens["L"] = self.station.long_photo
         while True:
             tty.newline()
             tty.line("SETTINGS")
             tty.line("  T  TELEX")
+            tty.line("  S  ALL SETTINGS, SECTION BY SECTION")
+            tty.line("  P  PROGRAMS AND MENU")
+            tty.line("  W  WEATHER PLACE")
+            tty.line("  N  NEWS WIRES")
+            tty.line("  M  MACHINE: PORT, CALIBRATION, LINE TESTS")
+            tty.line("  G  LOG: THE LATEST ENTRIES")
             tty.line("  U  UPDATE THE SOFTWARE")
             tty.line("  C  STATION CHECK")
             if photo:
                 tty.line("  L  LONG PHOTO PRINT")
+            tty.line("  R  RESTART THE STATION")
             choice = (self.ask("CHOICE, OR CAR RET TO LEAVE SETTINGS: ") or "")[:1]
             if not choice:
                 tty.line("LEFT SETTINGS.")
                 return
-            if choice == "T":
-                TelexSettings(self).run()
-            elif choice == "U":
-                self.station.update_software()
-            elif choice == "C":
-                self.station.doctor()
-            elif choice == "L" and photo:
-                self.station.long_photo()
-            else:
+            action = screens.get(choice)
+            if action is None:
                 tty.line("NOT UNDERSTOOD.")
+                continue
+            action()
+
+    def restart(self, screens) -> None:
+        import os
+        from .update import SUPERVISED
+        if os.environ.get(SUPERVISED):
+            self.tty.line("THE STATION RUNS AS A SERVICE AND STARTS AGAIN BY ITSELF.")
+        if screens.yes("RESTART THE STATION NOW?"):
+            screens.restart()
 
     def save(self, updates: dict[tuple[str, str], object]) -> bool:
-        """Change settings now, and in config.toml so they last."""
+        """Change settings now, and in their file so they last: config.toml,
+        or calibration.toml for what calibration measured (it is read on top
+        of config.toml, so a change made only in config.toml would not hold)."""
         for (section, key), value in updates.items():
             self.config[section][key] = value
         path = (self.config.get("runtime") or {}).get("config_path")
@@ -86,15 +107,47 @@ class SettingsMenu:
             self.tty.paragraph("THIS STATION HAS NO SETTINGS FILE, SO THE CHANGE LASTS ONLY UNTIL "
                                "IT RESTARTS. RUN SETUP ON THE COMPUTER.")
             return False
+        path = Path(path)
+        from .calibration import calibration_path
+        cal = calibration_path(self.config, path)
+        measured: dict = {}
+        if cal.is_file():
+            import tomllib
+            try:
+                measured = tomllib.loads(cal.read_text())
+            except (OSError, ValueError):
+                measured = {}
+        in_cal = {k: v for k, v in updates.items() if k[1] in measured.get(k[0], {})}
+        in_config = {k: v for k, v in updates.items() if k not in in_cal}
         try:
-            path = Path(path)
-            path.write_text(update_toml(path.read_text(), updates))
+            if in_config:
+                path.write_text(update_toml(path.read_text(), in_config))
+            if in_cal:
+                cal.write_text(update_toml(cal.read_text(), in_cal))
         except (OSError, ValueError) as exc:
             log.error("could not save settings: %s", exc)
             self.tty.paragraph("THE CHANGE COULD NOT BE SAVED, SO IT LASTS ONLY UNTIL THE STATION "
                                "RESTARTS.")
             return False
         log.info("settings changed at the Teletype: %s", ", ".join(f"{s}.{k}" for s, k in updates))
+        return True
+
+    def save_feeds(self, feeds: list[dict]) -> bool:
+        """The news wires: [[news.feeds]] tables in config.toml."""
+        from .tomledit import replace_array_tables
+        self.config["news"]["feeds"] = feeds
+        path = (self.config.get("runtime") or {}).get("config_path")
+        if not path:
+            return False
+        try:
+            path = Path(path)
+            path.write_text(replace_array_tables(path.read_text(), "news.feeds", feeds))
+        except (OSError, ValueError) as exc:
+            log.error("could not save the news wires: %s", exc)
+            self.tty.paragraph("THE WIRES COULD NOT BE SAVED, SO THE CHANGE LASTS ONLY UNTIL THE "
+                               "STATION RESTARTS.")
+            return False
+        log.info("news wires changed at the Teletype")
         return True
 
 
@@ -127,7 +180,8 @@ class TelexSettings:
         tty, t = self.tty, self.t
         actions = {"J": self.join, "W": self.who_may_send, "P": lambda: self.edit_list("approved"),
                    "B": lambda: self.edit_list("block"), "E": self.listing, "Q": self.quiet_hours,
-                   "A": self.identity, "D": self.edit_directory, "O": self.on_off, "S": self.status}
+                   "A": self.identity, "D": self.edit_directory, "O": self.on_off, "S": self.status,
+                   "X": self.remove_station}
         while True:
             tty.newline()
             if self.joined():
@@ -146,15 +200,49 @@ class TelexSettings:
             tty.line(f"  O  TELEX AT THIS STATION: {'ON' if t['enabled'] else 'OFF'}")
             if self.joined():
                 tty.line("  S  STATUS AT THE EXCHANGE")
+            if self.owner():
+                tty.line("  X  REMOVE A STATION FROM THE EXCHANGE (ITS OWNER ONLY)")
             choice = (self.ask("CHOICE, OR CAR RET TO GO BACK: ") or "")[:1]
             if not choice:
                 return
             action = actions.get(choice)
             if action is None or (choice == "J" and self.joined()) or \
-                    (choice in "AS" and not self.joined()):
+                    (choice in "AS" and not self.joined()) or (choice == "X" and not self.owner()):
                 tty.line("NOT UNDERSTOOD.")
                 continue
             action()
+
+    def owner(self) -> bool:
+        """Removing a station takes the exchange owner's token (relay.token)."""
+        return bool(self.config["relay"]["token"])
+
+    def remove_station(self) -> None:
+        tty = self.tty
+        number = normal_number(self.ask("NUMBER OF THE STATION TO REMOVE: ") or "")
+        if number is None:
+            tty.line("A TELEX NUMBER IS 7 FIGURES, LIKE 910 4271.")
+            return
+        answerback = None
+        if self.client is not None:
+            try:
+                found = self.client.status([number])
+                answerback = found.get(number, {}).get("answerback")
+            except TelexError:
+                pass
+        if answerback:
+            tty.line(answerback)
+        tty.paragraph("THE STATION IS TAKEN OFF THE EXCHANGE FOR GOOD: ITS NUMBER CANNOT BE USED "
+                      "AGAIN.")
+        if not (self.ask("REMOVE IT? TYPE YES OR NO: ") or "").startswith("Y"):
+            tty.line("NOTHING CHANGED.")
+            return
+        try:
+            TelexClient(exchange_url(self.config)).remove(number, self.config["relay"]["token"])
+        except TelexError as exc:
+            tty.paragraph(f"NOT REMOVED: {str(exc).upper()}")
+            return
+        log.warning("telex station %s removed from the exchange at the Teletype", number)
+        tty.line(f"{show_number(number)} IS REMOVED.")
 
     # Applying changes
 
