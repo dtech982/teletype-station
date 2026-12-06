@@ -39,7 +39,7 @@ DEFAULTS: dict = {
         "operator_code": "",  # opens SETTINGS, and installing an update, at the Teletype; set it here only
         # Programs that are switched on. station.menu decides where they appear.
         "programs": ["about", "news", "weather", "telegram", "photo", "hangman", "guess",
-                     "tictactoe", "headline", "banner", "baudot"],
+                     "tictactoe", "ticker", "headline", "banner", "baudot"],
         # Main menu, in order: a program name, or a submenu {key, title, programs}.
         # Short menus print faster; a submenu of one program shows it directly.
         "menu": [
@@ -50,7 +50,7 @@ DEFAULTS: dict = {
             {"key": "P", "title": "PRINT SOMETHING TO TAKE HOME",
              "programs": ["photo", "banner", "baudot"]},
             {"key": "G", "title": "GAMES", "programs": ["hangman", "guess", "tictactoe",
-                                                       "headline"]},
+                                                       "ticker", "headline"]},
         ],
         "submenu_timeout": 120, # seconds a submenu waits before going back
         "programs_added": [],   # written by the station: programs updates have added to the menu
@@ -160,6 +160,10 @@ DEFAULTS: dict = {
         "feed_lines": 6,
         "idle_timeout": 300,
     },
+    "ticker": {
+        "feed_lines": 6,
+        "idle_timeout": 300,
+    },
     "headline": {
         "paper": "",            # the newspaper's name; empty: THE <station name> GAZETTE
         "max_chars": 16,        # longest word a visitor may give
@@ -247,7 +251,7 @@ log = logging.getLogger(__name__)
 # A station whose config.toml lists its own programs (as setup writes it) gets
 # each one once, in its list and that submenu; station.programs_added records
 # it, so a program the operator removes afterwards stays removed.
-NEW_PROGRAMS = (("tictactoe", "hangman"), ("headline", "hangman"))
+NEW_PROGRAMS = (("tictactoe", "hangman"), ("ticker", "hangman"), ("headline", "hangman"))
 
 
 def _mentions(station: dict, name: str) -> bool:

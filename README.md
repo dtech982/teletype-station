@@ -6,8 +6,9 @@ Baudot Teletype machines (Model 14, 15, 28 class, 60 WPM, 45.45 baud).
 A visitor picks an option on the Teletype keyboard and the machine prints the
 result: a short introduction to the machine, wire news, a weather report, a telegram they compose, their photo
 as character art, a game
-(hangman, the machine guessing a number they think of, tick-tack-toe, or a
-newspaper front page made from five words they give), their name as a
+(hangman, the machine guessing a number they think of, tick-tack-toe, a week
+on the 1929 stock market, or a newspaper front page made from five words
+they give), their name as a
 block-letter banner to tear off and keep, or their name in Baudot code with an
 explanation of how the machine sends it. Everything
 runs in an on-screen simulator, so the software can be developed and
@@ -31,6 +32,7 @@ GAMES
   H  HANGMAN
   G  THE MACHINE GUESSES YOUR NUMBER
   O  TICK-TACK-TOE
+  S  THE 1929 STOCK MARKET
   F  MAKE THE FRONT PAGE
 TYPE A LETTER, OR JUST CAR RET. FOR THE MAIN MENU.
 SELECTION:
@@ -397,6 +399,30 @@ YOUR SQUARE:
   between tear lines (`certificate = false` for none). The name goes through
   the word filter.
 - A blank line gives up; walking away ends the game after `idle_timeout`.
+
+## The 1929 stock market
+
+Under GAMES. The visitor has 1,000 dollars and five trading days in October
+1929. Each day prints one line of ticker tape and a line of news, and one
+key decides: B to buy, S to sell everything, H or CAR RET to hold.
+
+```
+WED OCT 23   GM 72 UP 3   RCA 112 UP 7   X 247 UP 8
+AN ECONOMIST SAYS STOCKS ARE AT 'A PERMANENTLY HIGH PLATEAU.'
+101 RCA. CASH 0 DOLLARS. OWED 8,999 DOLLARS. B, S OR H:
+```
+
+- The broker offers margin at the start, as brokers did: 10 percent down,
+  the rest borrowed, so 1,000 dollars buys 10,000 dollars of stock.
+- Prices climb for three days, wobble on Black Thursday (Oct. 24), and fall
+  hard on Black Tuesday (Oct. 29). Anyone still on margin then gets a margin
+  call: the broker sells them out, and they may owe more than they had.
+- The ending prints a statement of account between tear lines: A FORTUNE,
+  OUT IN TIME, STILL HOLDING (with what the shares were worth by 1932),
+  SAFE IN THE MATTRESS, A LOSS or MARGIN CALL.
+- GM, RCA and U.S. Steel (X on the tape) led the 1929 market. Prices are
+  simplified for the game and differ a little each time; the shape of the
+  week and the 1932 lows follow the real ones.
 
 ## Make the front page
 
@@ -1136,7 +1162,7 @@ scripts/          One-line installers (also served at teletype-station.vercel.ap
   telegrams.py    Telegrams at the station: typing them, delivery slips, holding web ones
   wordfilter.py   The profanity filter
   programs/       About, news, weather, telegram, photo, games (hangman, guess, tick-tack-toe,
-                  front page), name banner, name in Baudot
+                  1929 stock market, front page), name banner, name in Baudot
 tests/            python -m unittest
 ```
 

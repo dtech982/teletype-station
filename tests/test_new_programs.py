@@ -41,17 +41,19 @@ class NewProgramTests(unittest.TestCase):
 
     def test_added_once_to_the_list_and_games(self):
         self.assertEqual(self.games(OLD), ["HANGMAN", "THE MACHINE GUESSES YOUR NUMBER",
-                                           "TICK-TACK-TOE", "MAKE THE FRONT PAGE"])
+                                           "TICK-TACK-TOE", "THE 1929 STOCK MARKET",
+                                           "MAKE THE FRONT PAGE"])
         text = self.path.read_text()
         self.assertIn('{ key = "G", title = "GAMES", programs = ["hangman", "guess", "tictactoe", '
-                      '"headline"] },', text)
-        self.assertIn('"banner", "baudot", "tictactoe", "headline"]', text)
+                      '"ticker", "headline"] },', text)
+        self.assertIn('"banner", "baudot", "tictactoe", "ticker", "headline"]', text)
         self.assertIn("# Programs that are switched on. Remove a name to hide it.", text)  # kept
         self.assertIn("submenu_timeout = 120   # seconds a submenu waits", text)
         station = tomllib.loads(text)["station"]
-        self.assertEqual(station["programs_added"], ["tictactoe", "headline"])
+        self.assertEqual(station["programs_added"], ["tictactoe", "ticker", "headline"])
         self.assertEqual(self.games(), ["HANGMAN", "THE MACHINE GUESSES YOUR NUMBER",
-                                        "TICK-TACK-TOE", "MAKE THE FRONT PAGE"])
+                                        "TICK-TACK-TOE", "THE 1929 STOCK MARKET",
+                                           "MAKE THE FRONT PAGE"])
         self.assertEqual(self.path.read_text(), text)  # nothing more to do
 
     def test_one_removed_afterwards_stays_removed(self):
@@ -59,12 +61,21 @@ class NewProgramTests(unittest.TestCase):
         text = "\n".join(line.replace(', "headline"', "") if "programs_added" not in line else line
                          for line in self.path.read_text().split("\n"))
         self.assertEqual(self.games(text), ["HANGMAN", "THE MACHINE GUESSES YOUR NUMBER",
-                                            "TICK-TACK-TOE"])
+                                            "TICK-TACK-TOE", "THE 1929 STOCK MARKET"])
+
+    def test_a_station_updated_before_gets_only_the_newest(self):
+        text = (OLD.replace('"guess", "banner", "baudot"]', '"guess", "banner", "baudot", "tictactoe", "headline"]')
+                .replace('["hangman", "guess"]', '["hangman", "guess", "tictactoe", "headline"]')
+                .replace("submenu_timeout = 120", 'programs_added = ["tictactoe", "headline"]\nsubmenu_timeout = 120'))
+        self.assertEqual(self.games(text), ["HANGMAN", "THE MACHINE GUESSES YOUR NUMBER", "TICK-TACK-TOE",
+                                            "MAKE THE FRONT PAGE", "THE 1929 STOCK MARKET"])
+        self.assertEqual(tomllib.loads(self.path.read_text())["station"]["programs_added"],
+                         ["tictactoe", "headline", "ticker"])
 
     def test_a_station_that_chose_already_is_left_alone(self):
         text = OLD.replace('"guess", "banner"', '"guess", "headline", "banner"')
         self.assertEqual(self.games(text), ["HANGMAN", "THE MACHINE GUESSES YOUR NUMBER",
-                                            "TICK-TACK-TOE"])
+                                            "TICK-TACK-TOE", "THE 1929 STOCK MARKET"])
 
     def test_defaults_need_nothing(self):
         self.path.write_text('[station]\nname = "X"\n')

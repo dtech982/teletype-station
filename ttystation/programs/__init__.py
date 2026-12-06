@@ -15,6 +15,7 @@ from .numberguess import NumberGuessProgram
 from .photo import PhotoProgram
 from .telegram import TelegramProgram
 from .telex import TelexProgram
+from .ticker import TickerProgram
 from .tictactoe import TicTacToeProgram
 from .weather import WeatherProgram
 
@@ -27,6 +28,7 @@ REGISTRY: dict[str, type[Program]] = {
     "hangman": HangmanProgram,
     "guess": NumberGuessProgram,
     "tictactoe": TicTacToeProgram,
+    "ticker": TickerProgram,
     "headline": HeadlineProgram,
     "banner": BannerProgram,
     "baudot": BaudotNameProgram,
