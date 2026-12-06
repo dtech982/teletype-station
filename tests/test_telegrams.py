@@ -98,7 +98,10 @@ class ExchangeTelegramTests(unittest.TestCase):
     def test_send_print_and_receipt(self):
         sent = self.send()
         ref = sent["ref"]
-        self.assertEqual(self.web("telegram_status", ref=ref)["state"], "waiting")
+        status = self.web("telegram_status", ref=ref)
+        self.assertEqual(status["state"], "waiting")
+        self.assertIn("HAPPY BIRTHDAY STOP SEE YOU SATURDAY STOP DIMA", "\n".join(status["lines"]))
+        self.assertIn("PD WEB", "\n".join(status["lines"]))
         item = self.station(self.a, KEY_A, action="inbox", after=0)["items"][0]
         self.assertEqual((item["type"], item["ref"], item["to_name"], item["sender"]),
                          ("telegram", ref, "MARGARET", "DIMA"))
@@ -542,6 +545,10 @@ class ShareTests(unittest.TestCase):
         code = self.share()["code"]
         sent = self.web("reply", code=code, to="ADA", text="Welcome home.", sender="Mom")
         self.assertEqual(sent["name"], "MUSEUM")
+        status = self.web("telegram_status", ref=sent["ref"])  # the receipt shows the reply
+        self.assertEqual(status["reply_to"], "TS001")
+        self.assertIn("PD WEB REPLY TO TS001", "\n".join(status["lines"]))
+        self.assertIn("WELCOME HOME STOP MOM", "\n".join(status["lines"]))
         inbox = self.ex.handle({"action": "inbox", "after": 0},
                                {"x-telex-number": self.a["number"], "authorization": f"Bearer {KEY_A}"},
                                "1.1.1.1", None)

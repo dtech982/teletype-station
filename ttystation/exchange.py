@@ -592,12 +592,12 @@ class Exchange:
                 return "This station does not print some of those words. Please reword the telegram."
         return None
 
-    def _preview(self, to: dict, telegram: dict) -> dict:
+    def _preview(self, to: dict, telegram: dict, origin: str = "WEB") -> dict:
         from .telegram_form import Telegram, initials, render, telegram_body
         body = telegram_body(telegram["text"])
         lines = render(Telegram(to=telegram["to"], body=body, sender=telegram["sender"],
                                 number=f"{initials(to['name'])}000"),
-                       "classic", 72, to["name"], to.get("place", ""), origin="WEB")
+                       "classic", 72, to["name"], to.get("place", ""), origin=origin)
         return {"lines": lines, "words": len(f"{body} {telegram['sender']}".split()),
                 "problem": self._problem(to, telegram)}
 
@@ -611,8 +611,12 @@ class Exchange:
         if self.limiter.hit("tg-to", to["number"], TELEGRAM_TO):
             raise JobError(429, "That station has had many telegrams this hour. Please try later.")
         ref = "".join(secrets.choice("ABCDEFGHJKLMNPQRSTUVWXYZ23456789") for _ in range(8))
+        # The receipt keeps the telegram as the page showed it, so the receipt
+        # link shows it again (and a reply sent from a delivery page, too).
+        lines = self._preview(to, telegram, f"WEB REPLY TO {reply_to}" if reply_to else "WEB")["lines"]
         self._put(f"tg:{ref}", {"to": to["number"], "name": to["name"], "state": "waiting",
-                                "sent": self.clock(), "at": self.clock()}, TELEGRAM_KEEP)
+                                "sent": self.clock(), "at": self.clock(), "lines": lines,
+                                "reply_to": reply_to}, TELEGRAM_KEEP)
         item = {"type": "telegram", "to": to["number"], "ref": ref, "to_name": telegram["to"],
                 "text": telegram["text"], "sender": telegram["sender"], "sent": self.clock()}
         if reply_to:
@@ -723,7 +727,8 @@ class Exchange:
         if record is None:
             raise JobError(404, "No telegram with that receipt (receipts last 30 days).")
         return {"ref": ref, "name": record["name"], "state": record["state"],
-                "sent": record["sent"], "at": record["at"]}
+                "sent": record["sent"], "at": record["at"], "lines": record.get("lines", []),
+                "reply_to": record.get("reply_to", "")}
 
     def remove(self, number: object) -> dict:
         number = valid_number(number)

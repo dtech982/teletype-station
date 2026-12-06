@@ -135,6 +135,8 @@ for (const name of ['to', 'text', 'sender']) {
 
 // ── Sending, and the receipt ────────────────────────────────────────────────
 
+const PAPER_NOTE = $('paper-note').textContent;
+
 const STATES = {
   waiting: 'Waiting at the exchange. It prints when the station’s Teletype is free.',
   held: 'Received. The station’s operator reads web telegrams before they print.',
@@ -161,11 +163,22 @@ function showReceipt(ref, name) {
   watch(ref);
 }
 
+// The receipt shows the telegram as it was sent: after a reload, from the
+// receipt link, or for a reply sent from a delivery page.
+function showSent(status) {
+  if (!status.lines || !status.lines.length) return;
+  preview.textContent = status.lines.join('\n');
+  $('paper-note').textContent = status.reply_to
+    ? `Your reply to telegram ${status.reply_to}, as the Teletype types it.`
+    : 'Your telegram, as the Teletype types it.';
+}
+
 async function watch(ref) {
   clearTimeout(statusTimer);
   try {
     const status = await call({ action: 'telegram_status', ref });
     $('state').textContent = describe(status);
+    showSent(status);
     if (status.state === 'printed' || status.state === 'declined') return;
   } catch (err) {
     $('state').textContent = err.message;
@@ -193,6 +206,8 @@ $('another').addEventListener('click', () => {
   clearTimeout(statusTimer);
   $('receipt').hidden = true;
   form.hidden = false;
+  preview.textContent = '';
+  $('paper-note').textContent = PAPER_NOTE;
   fields.text.value = '';
   code.value = '';
   history.replaceState(null, '', station ? `?to=${station.number}` : location.pathname);

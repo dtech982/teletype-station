@@ -584,8 +584,9 @@ Every station also decides:
   station. Quiet hours hold them like telexes.
 
 Held telegrams are kept in `telegram-held.json` in the cache folder, readable
-only by the computer's user, for up to 30 days. The exchange keeps a sent
-telegram only until the station has it, and the receipt for 30 days.
+only by the computer's user, for up to 30 days. The exchange keeps the
+receipt for 30 days, with the telegram as it was typed, so the receipt link
+shows it again; only someone with the receipt can see it.
 
 ### Delivery codes: a telegram to read on a phone
 
