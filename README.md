@@ -402,9 +402,10 @@ YOUR SQUARE:
 
 ## The 1929 stock market
 
-Under GAMES. The visitor has 1,000 dollars and five trading days in October
-1929. Each day prints one line of ticker tape and a line of news, and one
-key decides: B to buy, S to sell everything, H or CAR RET to hold.
+Under GAMES. The visitor has 1,000 dollars and a week on the market in
+October 1929. Each session prints one line of ticker tape and a line of
+news, and one key decides: B to buy, S to sell everything, H or CAR RET to
+hold.
 
 ```
 WED OCT 23   GM 72 UP 3   RCA 112 UP 7   X 247 UP 8
@@ -414,15 +415,23 @@ AN ECONOMIST SAYS STOCKS ARE AT 'A PERMANENTLY HIGH PLATEAU.'
 
 - The broker offers margin at the start, as brokers did: 10 percent down,
   the rest borrowed, so 1,000 dollars buys 10,000 dollars of stock.
-- Prices climb for three days, wobble on Black Thursday (Oct. 24), and fall
-  hard on Black Tuesday (Oct. 29). Anyone still on margin then gets a margin
-  call: the broker sells them out, and they may owe more than they had.
+- The market mostly climbs Monday to Wednesday (Oct. 21-23), but not
+  always: each game has one tip, from a barber or a shoeshine boy, that may
+  be right or wrong, and in some games Wednesday ends in a sell-off.
+- Black Thursday (Oct. 24) comes twice. At noon, in the panic, the phones
+  are jammed and there is only selling: sell now, or wait? At the close the
+  bankers have bought and the market has steadied. Then Black Monday and
+  Black Tuesday (Oct. 28 and 29): the crash.
+- The broker checks margin accounts after every session: when what the
+  visitor owns falls under 5 percent of the stock's value, that is a margin
+  call. The shares are sold, the game ends, and the visitor may owe more
+  than they had. On Black Tuesday every margin account is called.
 - The ending prints a statement of account between tear lines: A FORTUNE,
-  OUT IN TIME, STILL HOLDING (with what the shares were worth by 1932),
-  SAFE IN THE MATTRESS, A LOSS or MARGIN CALL.
+  OUT IN TIME, BROKE EVEN, STILL HOLDING (with what the shares were worth by
+  1932), SAFE IN THE MATTRESS, A LOSS or MARGIN CALL.
 - GM, RCA and U.S. Steel (X on the tape) led the 1929 market. Prices are
-  simplified for the game and differ a little each time; the shape of the
-  week and the 1932 lows follow the real ones.
+  simplified for the game and differ each time; RCA swings hardest, steel
+  least. The 1932 lows are the real ones.
 
 ## Make the front page
 
@@ -455,7 +464,7 @@ IN OTHER NEWS
 ------------------------------------------------------------------------
 ```
 
-- About 20 stories are built in, one picked at random each time, and 20
+- About 45 stories are built in, one picked at random each time, and 40
   IN OTHER NEWS headlines (briefs), three of them on each page. `briefs`
   sets how many (0 to 6; 0 for none).
 - The words go through the station's word filter (`[telegram] filter`); a
