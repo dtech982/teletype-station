@@ -3,15 +3,35 @@
 Each turn prints on one line, so a game uses little paper:
 
     - E - E - R - - -   MISSES: QZ (4 LEFT)   LETTER: A
+
+Where the station is online ([hangman] online), each game has a theme and
+a word to go with it, from Datamuse (api.datamuse.com, free and keyless):
+
+    A WORD ABOUT THE CIRCUS.
+
+Only common nouns of 5 to 10 letters are kept, and they go through the
+station's word filter. Every list that arrives is saved in the cache
+folder, so with the internet down a game still gets a theme from an earlier
+list; with none saved, it uses the built-in words. After a failed download
+the station stays off the internet for a while (RETRY_MINUTES), so visitors
+are not kept waiting on a dead connection. A station's own [hangman] words
+are always used as they are.
 """
 
 from __future__ import annotations
 
+import json
+import logging
 import random
+import time
+import urllib.parse
+from pathlib import Path
 
 from ..terminal import Teletype
 from .base import Program
 from .games import IDLE_MESSAGE, play_again, plural
+
+log = logging.getLogger(__name__)
 
 WORDS = """
 TELEGRAPH TELETYPE MESSAGE CARRIAGE PLATEN RIBBON PRINTER SIGNAL STATION
@@ -25,6 +45,64 @@ GIRAFFE ELEPHANT PENGUIN DOLPHIN OCTOPUS KANGAROO BUTTERFLY SQUIRREL
 PUMPKIN BISCUIT PANCAKE SANDWICH LEMONADE CHOCOLATE POPCORN PRETZEL
 JIGSAW PUZZLE MYSTERY TREASURE DETECTIVE PIRATE CASTLE KNIGHT WIZARD
 """.split()
+
+# Themes for words from the internet, written to follow "A WORD ABOUT".
+# (Each was tried against Datamuse: some subjects, like PIRATES or THE CIRCUS,
+# bring back too few good words.)
+THEMES = (
+    "THE OCEAN", "HARBORS", "SHIPS", "RAILROADS", "AIRPLANES", "RADIO", "NEWSPAPERS", "MUSIC",
+    "THE THEATER", "PAINTING", "MUSEUMS", "MAGIC", "CASTLES", "KNIGHTS", "MOUNTAINS",
+    "THE FOREST", "THE FARM", "GARDENS", "BIRDS", "THE WEATHER", "CLOTHING",
+    "SCHOOL", "HOLIDAYS", "INVENTIONS",
+)
+WORDS_URL = "https://api.datamuse.com/words?ml={query}&topics={query}&md=fp&max=100"
+CACHE_NAME = "hangman-words.json"
+RETRY_MINUTES = 10   # after a failed download, how long to use saved words without trying
+MIN_WORDS = 8        # fewer usable words than this and a theme is not used
+MAX_WORDS = 15       # the best matches only: further down, the words stray from the theme
+# Words a theme can bring that are no fun to guess at a public machine.
+AVOID = {"SLAVE", "SLAVERY", "CORPSE", "MURDER", "SUICIDE", "TOILET", "POLICE", "PRISON",
+         "WEAPON", "BULLET", "VICTIM", "DISEASE", "CANCER", "FUNERAL", "COFFIN", "TORTURE"}
+
+_offline_until = 0.0  # time.monotonic() before which no download is tried
+
+
+def theme_query(theme: str) -> str:
+    """'THE POST OFFICE' -> 'post office', 'BIRDS' -> 'bird': Datamuse does
+    better with one thing than with many."""
+    words = theme.lower().split()
+    if words[:1] == ["the"]:
+        words = words[1:]
+    if words and words[-1].endswith("s") and not words[-1].endswith("ss"):
+        words[-1] = words[-1][:-1]
+    return " ".join(words)
+
+
+def words_from_reply(data: bytes, theme: str) -> list[str]:
+    """The good hangman words in a Datamuse reply, best matches first."""
+    try:
+        items = json.loads(data)
+    except ValueError:
+        return []
+    skip = set(theme_query(theme).upper().split())
+    out: list[str] = []
+    for item in items if isinstance(items, list) else []:
+        if not isinstance(item, dict):
+            continue
+        word = str(item.get("word", "")).upper()
+        tags = item.get("tags") or []
+        freq = next((t[2:] for t in tags if isinstance(t, str) and t.startswith("f:")), None)
+        try:
+            common = freq is not None and 1 <= float(freq) <= 200
+        except ValueError:
+            common = False
+        if (word.isascii() and word.isalpha() and 5 <= len(word) <= 10 and "n" in tags
+                and "prop" not in tags and common and word not in skip and word not in AVOID
+                and not word.endswith("ING")
+                and not (word.endswith("S") and not word.endswith("SS"))
+                and word not in out):
+            out.append(word)
+    return out[:MAX_WORDS]
 
 
 class Hangman:
@@ -79,6 +157,72 @@ class HangmanProgram(Program):
         custom = [w.upper() for w in self.settings.get("words", []) if w.isalpha()]
         return custom or WORDS
 
+    def cache_path(self) -> Path:
+        return Path(self.config["station"].get("cache_dir", "cache")) / CACHE_NAME
+
+    def saved_themes(self) -> dict[str, list[str]]:
+        try:
+            saved = json.loads(self.cache_path().read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            return {}
+        if not isinstance(saved, dict):
+            return {}
+        return {str(k): [str(w) for w in v if isinstance(w, str)]
+                for k, v in saved.items() if isinstance(v, list)}
+
+    def save_theme(self, theme: str, words: list[str]) -> None:
+        saved = self.saved_themes()
+        saved[theme] = words
+        path = self.cache_path()
+        try:
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text(json.dumps(saved, indent=1), encoding="utf-8")
+        except OSError as exc:
+            log.warning("could not save hangman words: %s", exc)
+
+    def themes(self) -> list[str]:
+        own = [str(t).upper() for t in self.settings.get("themes") or [] if str(t).strip()]
+        return own or list(THEMES)
+
+    def fetch_theme(self, theme: str, tty: Teletype) -> list[str]:
+        """Words for a theme from the internet, or [] (and a rest from trying)."""
+        global _offline_until
+        from ..net import FetchError, fetch
+        url = WORDS_URL.format(query=urllib.parse.quote(theme_query(theme)))
+        agent = self.config.get("news", {}).get("user_agent", "ttystation")
+        try:
+            data = fetch(url, float(self.settings.get("online_timeout", 3)), agent,
+                         check=tty.check_stop)
+        except FetchError as exc:
+            log.info("hangman words: %s; using saved words for %d minutes", exc, RETRY_MINUTES)
+            _offline_until = time.monotonic() + RETRY_MINUTES * 60
+            return []
+        return words_from_reply(data, theme)
+
+    def pick(self, tty: Teletype) -> tuple[str, str]:
+        """A word, and its theme ("" for none): from the internet if the
+        station is online, else a saved theme, else the built-in list."""
+        if self.settings.get("words") or not self.settings.get("online", True):
+            return random.choice(self.words()), ""
+        from ..wordfilter import from_settings
+        word_filter = from_settings(self.config.get("telegram"))
+
+        def usable(words: list[str]) -> list[str]:
+            return [w for w in words if not (word_filter and word_filter.check(w))]
+
+        theme = random.choice(self.themes())
+        if time.monotonic() >= _offline_until:
+            words = usable(self.fetch_theme(theme, tty))
+            if len(words) >= MIN_WORDS:
+                self.save_theme(theme, words)
+                return random.choice(words), theme
+        saved = {t: usable(w) for t, w in self.saved_themes().items()}
+        saved = {t: w for t, w in saved.items() if len(w) >= MIN_WORDS}
+        if saved:
+            theme = random.choice(sorted(saved))
+            return random.choice(saved[theme]), theme
+        return random.choice(WORDS), ""
+
     def run(self, tty: Teletype) -> None:
         tty.line("HANGMAN. GUESS MY WORD ONE LETTER AT A TIME, OR TYPE THE WHOLE")
         tty.line(f"WORD IF YOU KNOW IT. {self.settings['max_misses']} MISSES AND YOU LOSE.")
@@ -91,8 +235,11 @@ class HangmanProgram(Program):
 
     def play_one(self, tty: Teletype) -> bool:
         """Play one game. Returns False if the visitor walked away."""
-        game = Hangman(random.choice(self.words()), self.settings["max_misses"])
+        word, theme = self.pick(tty)
+        game = Hangman(word, self.settings["max_misses"])
         tty.newline()
+        if theme:
+            tty.line(f"A WORD ABOUT {theme}.")
         while not game.over:
             letters = "".join(m for m in game.misses if m != "*") or "NONE"
             prompt = f"{game.pattern()}   MISSES: {letters} ({game.misses_left} LEFT)   LETTER: "

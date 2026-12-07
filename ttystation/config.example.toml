@@ -125,7 +125,11 @@ share = true            # offer to put a telegram online too: a delivery code pr
 
 [hangman]
 max_misses = 6
-# words = ["TELEGRAPH", "PLATEN"]   # your own list; leave out to use the built-in one
+# words = ["TELEGRAPH", "PLATEN"]   # your own list, always used as it is
+online = true           # words on a theme from the internet (Datamuse), saved for when it is
+                        # down; with none saved, the built-in list
+online_timeout = 3      # seconds to wait for them
+# themes = ["THE OCEAN", "TRAINS"]   # written to follow "A WORD ABOUT"; leave out for the built-in themes
 idle_timeout = 300      # seconds without an answer before the game ends
 
 [guess]

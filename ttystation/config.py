@@ -146,7 +146,10 @@ DEFAULTS: dict = {
     },
     "hangman": {
         "max_misses": 6,
-        "words": [],            # empty uses the built-in list
+        "words": [],            # your own list, always used as it is; empty: as below
+        "online": True,         # words on a theme from the internet; saved or built-in ones when it is down
+        "online_timeout": 3,    # seconds to wait for them
+        "themes": [],           # e.g. ["THE OCEAN", "TRAINS"]; empty: the built-in themes
         "idle_timeout": 300,    # seconds without an answer before the game ends
     },
     "guess": {

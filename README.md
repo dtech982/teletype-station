@@ -375,6 +375,30 @@ where to tear the paper off:
 Both are under SETTINGS, ALL SETTINGS, PRINTER. Idle-mode wire stories,
 time checks and line tests have none: they run on, like a wire room's roll.
 
+## Hangman
+
+Under GAMES. The visitor guesses a word one letter at a time, or types the
+whole word; `[hangman] max_misses` (6) misses lose. Each turn is one line:
+
+```
+A WORD ABOUT THE CIRCUS.
+- - - - -   MISSES: NONE (6 LEFT)   LETTER: E
+```
+
+- Online, each game has a theme (THE OCEAN, RAILROADS, THE CIRCUS...) and a
+  word for it from [Datamuse](https://www.datamuse.com/api/), a free word
+  service that needs no key. Only common nouns of 5 to 10 letters are kept,
+  and they go through the station's word filter (`[telegram] filter`).
+- Every theme's words are saved in the cache folder. With the internet down
+  or slow (`online_timeout`, 3 seconds), a game uses a saved theme, and with
+  none saved, the built-in words. After a failed download the station stays
+  off the internet for 10 minutes, so no one waits on a dead connection.
+- `themes = ["THE OCEAN", "TRAINS"]` picks your own themes (written to follow
+  "A WORD ABOUT"); `online = false` uses only the built-in words.
+- `words = ["TELEGRAPH", "PLATEN"]` uses your own list instead, always.
+
+All are under SETTINGS, ALL SETTINGS, HANGMAN.
+
 ## Tick-tack-toe
 
 Under GAMES. The visitor is X and the machine O, and they take turns going
