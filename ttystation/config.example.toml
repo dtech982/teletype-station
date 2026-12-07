@@ -130,6 +130,7 @@ online = true           # words on a theme from the internet (Datamuse), saved f
                         # down; with none saved, the built-in list
 online_timeout = 3      # seconds to wait for them
 # themes = ["THE OCEAN", "TRAINS"]   # written to follow "A WORD ABOUT"; leave out for the built-in themes
+show_theme = false      # true tells the theme at the start; false keeps it secret (? buys it for a miss)
 idle_timeout = 300      # seconds without an answer before the game ends
 
 [guess]

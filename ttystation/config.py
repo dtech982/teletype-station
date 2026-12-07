@@ -150,6 +150,7 @@ DEFAULTS: dict = {
         "online": True,         # words on a theme from the internet; saved or built-in ones when it is down
         "online_timeout": 3,    # seconds to wait for them
         "themes": [],           # e.g. ["THE OCEAN", "TRAINS"]; empty: the built-in themes
+        "show_theme": False,    # tell the theme at the start; otherwise ? buys it for a miss
         "idle_timeout": 300,    # seconds without an answer before the game ends
     },
     "guess": {

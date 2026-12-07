@@ -61,6 +61,8 @@ class PickTests(unittest.TestCase):
         self.addCleanup(self.dir.cleanup)
         hangman._offline_until = 0.0
         self.addCleanup(setattr, hangman, "_offline_until", 0.0)
+        hangman._recent.clear()
+        self.addCleanup(hangman._recent.clear)
 
     def program(self, **settings):
         config = {"station": {"name": "TEST", "cache_dir": self.dir.name},
@@ -114,10 +116,44 @@ class PickTests(unittest.TestCase):
         self.assertEqual(theme, "")
         self.assertIn(word, WORDS)
 
-    def test_the_theme_is_printed(self):
+    def play(self, typed, **settings):
         with mock.patch.object(net, "fetch", return_value=REPLY):
-            link = KeyboardLink(["", "N"])
-            self.program().run(Teletype(link, BaudotCodec, width=72))
-        out = BaudotCodec().decode(bytes(link.sent)).replace("\r", "")
-        self.assertIn("A WORD ABOUT THE OCEAN.", out)
-        self.assertIn("GIVING UP. THE WORD WAS", out)
+            link = KeyboardLink(list(typed))
+            self.program(**settings).run(Teletype(link, BaudotCodec, width=72))
+        return BaudotCodec().decode(bytes(link.sent)).replace("\r", "")
+
+    def test_the_theme_is_secret_until_the_game_is_lost(self):
+        out = self.play(["", "N"])
+        self.assertIn("? GIVES A HINT FOR A MISS.", out)
+        before, after = out.split("GIVING UP. THE WORD WAS")
+        self.assertNotIn("THE OCEAN", before)
+        self.assertIn("IT WAS A WORD ABOUT THE OCEAN.", after)
+
+    def test_a_hint_costs_a_miss(self):
+        out = self.play(["?", "?", "", "N"])
+        self.assertIn("A WORD ABOUT THE OCEAN. THAT COSTS A MISS.", out)
+        self.assertIn("MISSES: NONE (5 LEFT)", out)
+        self.assertEqual(out.count("COSTS A MISS"), 1)        # asked again: free
+        self.assertNotIn("IT WAS A WORD ABOUT", out)          # already told
+
+    def test_show_theme_tells_it_at_the_start(self):
+        out = self.play(["", "N"], show_theme=True)
+        self.assertNotIn("? GIVES A HINT", out)
+        self.assertIn("A WORD ABOUT THE OCEAN.\n", out.split("GIVING UP")[0])
+        self.assertNotIn("IT WAS A WORD ABOUT", out)
+
+    def test_no_hint_with_the_stations_own_words(self):
+        out = self.play(["?", "", "N"], words=["PLATEN"])
+        self.assertNotIn("? GIVES A HINT", out)
+        self.assertIn("NO HINT FOR THIS ONE.", out)
+
+    def test_no_word_twice_until_all_are_used(self):
+        program = self.program(words=["ONE", "TWO", "THREE"])
+        picks = [program.pick(self.tty())[0] for _ in range(3)]
+        self.assertEqual(sorted(picks), ["ONE", "THREE", "TWO"])
+        with mock.patch.object(net, "fetch", return_value=REPLY):
+            online = [self.program().pick(self.tty())[0] for _ in range(8)]
+        self.assertEqual(len(set(online)), 8)
+        with mock.patch.object(net, "fetch", return_value=REPLY):
+            word, theme = self.program().pick(self.tty())   # all 8 used: one comes round again
+        self.assertEqual(theme, "THE OCEAN")

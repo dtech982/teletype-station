@@ -137,6 +137,7 @@ SPEC: dict[tuple[str, str], Spec] = {
     ("hangman", "online"): Spec("bool", live=True),
     ("hangman", "online_timeout"): Spec("int", 1, 15, live=True),
     ("hangman", "themes"): Spec("list", length=24, live=True),
+    ("hangman", "show_theme"): Spec("bool", live=True),
     ("guess", "low"): Spec("int", -100000, 100000, live=True),
     ("guess", "high"): Spec("int", -100000, 100000, live=True),
     ("tictactoe", "skill"): Spec("choice", choices=(("EASY", "easy"), ("FAIR: A FEW MISTAKES", "fair"),

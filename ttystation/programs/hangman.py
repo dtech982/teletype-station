@@ -4,10 +4,14 @@ Each turn prints on one line, so a game uses little paper:
 
     - E - E - R - - -   MISSES: QZ (4 LEFT)   LETTER: A
 
-Where the station is online ([hangman] online), each game has a theme and
-a word to go with it, from Datamuse (api.datamuse.com, free and keyless):
+Where the station is online ([hangman] online), each game's word comes
+from Datamuse (api.datamuse.com, free and keyless), on a theme the visitor
+is not told: ? buys it as a hint for one miss, and a lost game ends with it:
 
-    A WORD ABOUT THE CIRCUS.
+    A WORD ABOUT SHIPS. THAT COSTS A MISS.
+
+([hangman] show_theme announces it at the start instead, for an easier
+game.) The last RECENT words are not picked again, online or not.
 
 Only common nouns of 5 to 10 letters are kept, and they go through the
 station's word filter. Every list that arrives is saved in the cache
@@ -25,6 +29,7 @@ import logging
 import random
 import time
 import urllib.parse
+from collections import deque
 from pathlib import Path
 
 from ..terminal import Teletype
@@ -64,7 +69,17 @@ MAX_WORDS = 15       # the best matches only: further down, the words stray from
 AVOID = {"SLAVE", "SLAVERY", "CORPSE", "MURDER", "SUICIDE", "TOILET", "POLICE", "PRISON",
          "WEAPON", "BULLET", "VICTIM", "DISEASE", "CANCER", "FUNERAL", "COFFIN", "TORTURE"}
 
+RECENT = 50          # words not to pick again soon
 _offline_until = 0.0  # time.monotonic() before which no download is tried
+_recent: deque[str] = deque(maxlen=RECENT)
+
+
+def fresh(choices: list[tuple[str, str]]) -> tuple[str, str]:
+    """A (word, theme) not used lately, if there is one, and remember it."""
+    unused = [c for c in choices if c[0] not in _recent] or choices
+    choice = random.choice(unused)
+    _recent.append(choice[0])
+    return choice
 
 
 def theme_query(theme: str) -> str:
@@ -203,7 +218,7 @@ class HangmanProgram(Program):
         """A word, and its theme ("" for none): from the internet if the
         station is online, else a saved theme, else the built-in list."""
         if self.settings.get("words") or not self.settings.get("online", True):
-            return random.choice(self.words()), ""
+            return fresh([(w, "") for w in self.words()])
         from ..wordfilter import from_settings
         word_filter = from_settings(self.config.get("telegram"))
 
@@ -215,18 +230,21 @@ class HangmanProgram(Program):
             words = usable(self.fetch_theme(theme, tty))
             if len(words) >= MIN_WORDS:
                 self.save_theme(theme, words)
-                return random.choice(words), theme
+                if any(w not in _recent for w in words):
+                    return fresh([(w, theme) for w in words])
         saved = {t: usable(w) for t, w in self.saved_themes().items()}
-        saved = {t: w for t, w in saved.items() if len(w) >= MIN_WORDS}
-        if saved:
-            theme = random.choice(sorted(saved))
-            return random.choice(saved[theme]), theme
-        return random.choice(WORDS), ""
+        choices = [(w, t) for t, words in saved.items() if len(words) >= MIN_WORDS for w in words]
+        return fresh(choices or [(w, "") for w in WORDS])
+
+    def hints(self) -> bool:
+        """Whether ? can give a theme: online, with no list of the station's own."""
+        return bool(self.settings.get("online", True) and not self.settings.get("words"))
 
     def run(self, tty: Teletype) -> None:
         tty.line("HANGMAN. GUESS MY WORD ONE LETTER AT A TIME, OR TYPE THE WHOLE")
         tty.line(f"WORD IF YOU KNOW IT. {self.settings['max_misses']} MISSES AND YOU LOSE.")
-        tty.line("A BLANK LINE GIVES UP.")
+        tty.line("? GIVES A HINT FOR A MISS. A BLANK LINE GIVES UP." if self.hints()
+                 and not self.settings.get("show_theme") else "A BLANK LINE GIVES UP.")
         while True:
             if not self.play_one(tty):
                 return
@@ -238,7 +256,8 @@ class HangmanProgram(Program):
         word, theme = self.pick(tty)
         game = Hangman(word, self.settings["max_misses"])
         tty.newline()
-        if theme:
+        told = bool(theme and self.settings.get("show_theme"))
+        if told:
             tty.line(f"A WORD ABOUT {theme}.")
         while not game.over:
             letters = "".join(m for m in game.misses if m != "*") or "NONE"
@@ -249,7 +268,18 @@ class HangmanProgram(Program):
                 return False
             if not answer:
                 tty.line(f"GIVING UP. THE WORD WAS {game.word}.")
+                self.reveal(tty, theme, told)
                 return True
+            if answer.strip() == "?":
+                if not theme:
+                    tty.line("NO HINT FOR THIS ONE.")
+                elif told:
+                    tty.line(f"A WORD ABOUT {theme}.")
+                else:
+                    game.misses.append("*")
+                    told = True
+                    tty.line(f"A WORD ABOUT {theme}. THAT COSTS A MISS.")
+                continue
             result = game.guess(answer)
             if result == "repeat":
                 tty.line("ALREADY TRIED THAT ONE.")
@@ -263,4 +293,10 @@ class HangmanProgram(Program):
             tty.line(f"{game.pattern()}   YOU GOT IT WITH {plural(len(game.misses), 'MISS')}.")
         else:
             tty.line(f"OUT OF MISSES. THE WORD WAS {game.word}.")
+            self.reveal(tty, theme, told)
         return True
+
+    @staticmethod
+    def reveal(tty: Teletype, theme: str, told: bool) -> None:
+        if theme and not told:
+            tty.line(f"IT WAS A WORD ABOUT {theme}.")

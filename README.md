@@ -381,14 +381,19 @@ Under GAMES. The visitor guesses a word one letter at a time, or types the
 whole word; `[hangman] max_misses` (6) misses lose. Each turn is one line:
 
 ```
-A WORD ABOUT THE CIRCUS.
-- - - - -   MISSES: NONE (6 LEFT)   LETTER: E
+- - - - - - - -   MISSES: E (5 LEFT)   LETTER: ?
+A WORD ABOUT SHIPS. THAT COSTS A MISS.
+- - - - - - - -   MISSES: E (4 LEFT)   LETTER:
 ```
 
-- Online, each game has a theme (THE OCEAN, RAILROADS, THE CIRCUS...) and a
-  word for it from [Datamuse](https://www.datamuse.com/api/), a free word
-  service that needs no key. Only common nouns of 5 to 10 letters are kept,
-  and they go through the station's word filter (`[telegram] filter`).
+- Online, each game's word comes from
+  [Datamuse](https://www.datamuse.com/api/), a free word service that needs
+  no key, on a theme (SHIPS, RAILROADS, THE OCEAN...) the visitor is not
+  told. `?` buys it as a hint for one miss, and a lost game ends with it.
+  `show_theme = true` tells it at the start instead, for an easier game.
+- Only common nouns of 5 to 10 letters are kept, and they go through the
+  station's word filter (`[telegram] filter`). The last 50 words are not
+  picked again, online or not.
 - Every theme's words are saved in the cache folder. With the internet down
   or slow (`online_timeout`, 3 seconds), a game uses a saved theme, and with
   none saved, the built-in words. After a failed download the station stays
