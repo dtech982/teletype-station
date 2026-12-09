@@ -18,6 +18,7 @@ from .telex import TelexProgram
 from .ticker import TickerProgram
 from .tictactoe import TicTacToeProgram
 from .weather import WeatherProgram
+from .wolfpack import WolfpackProgram
 
 REGISTRY: dict[str, type[Program]] = {
     "about": AboutProgram,
@@ -30,6 +31,7 @@ REGISTRY: dict[str, type[Program]] = {
     "tictactoe": TicTacToeProgram,
     "ticker": TickerProgram,
     "headline": HeadlineProgram,
+    "wolfpack": WolfpackProgram,
     "banner": BannerProgram,
     "baudot": BaudotNameProgram,
     "photo": PhotoProgram,

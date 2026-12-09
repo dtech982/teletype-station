@@ -39,7 +39,7 @@ DEFAULTS: dict = {
         "operator_code": "",  # opens SETTINGS, and installing an update, at the Teletype; set it here only
         # Programs that are switched on. station.menu decides where they appear.
         "programs": ["about", "news", "weather", "telegram", "photo", "hangman", "guess",
-                     "tictactoe", "ticker", "headline", "banner", "baudot"],
+                     "tictactoe", "ticker", "headline", "wolfpack", "banner", "baudot"],
         # Main menu, in order: a program name, or a submenu {key, title, programs}.
         # Short menus print faster; a submenu of one program shows it directly.
         "menu": [
@@ -50,7 +50,7 @@ DEFAULTS: dict = {
             {"key": "P", "title": "PRINT SOMETHING TO TAKE HOME",
              "programs": ["photo", "banner", "baudot"]},
             {"key": "G", "title": "GAMES", "programs": ["hangman", "guess", "tictactoe",
-                                                       "ticker", "headline"]},
+                                                       "ticker", "headline", "wolfpack"]},
         ],
         "submenu_timeout": 120, # seconds a submenu waits before going back
         "programs_added": [],   # written by the station: programs updates have added to the menu
@@ -64,6 +64,7 @@ DEFAULTS: dict = {
         "received": 1,          # when something arrives for the visitor, e.g. their photo
         "done": 2,              # when a keepsake (photo, banner, name) is ready to tear off
         "attention": 1,         # when the visitor must act, e.g. after a long printout
+        "alarm": 2,             # something bad in a game, e.g. a torpedo in WOLFPACK
         "bulletin": 5,          # a big story arriving on the wire in idle mode
         "long_seconds": 60,     # printing at least this long before a prompt rings once
     },
@@ -178,6 +179,13 @@ DEFAULTS: dict = {
         "stories": [],          # more front pages: [[headline.stories]] headline, deck, story
         "brief_headlines": [],  # more IN OTHER NEWS headlines, e.g. ["{NAME} OPENS {THING} MUSEUM"]
     },
+    "wolfpack": {
+        "u_boats": 2,           # 1 for an easier game, 2
+        "turns": 16,            # shots until the convoy reaches port
+        "report": True,         # a signal to the Admiralty to take home, when the convoy gets in
+        "feed_lines": 6,
+        "idle_timeout": 300,
+    },
     "banner": {
         "max_chars": 20,        # longest name accepted
         "feed_lines": 6,        # blank lines after, to clear the tear bar
@@ -255,7 +263,8 @@ log = logging.getLogger(__name__)
 # A station whose config.toml lists its own programs (as setup writes it) gets
 # each one once, in its list and that submenu; station.programs_added records
 # it, so a program the operator removes afterwards stays removed.
-NEW_PROGRAMS = (("tictactoe", "hangman"), ("ticker", "hangman"), ("headline", "hangman"))
+NEW_PROGRAMS = (("tictactoe", "hangman"), ("ticker", "hangman"), ("headline", "hangman"),
+                ("wolfpack", "hangman"))
 
 
 def _mentions(station: dict, name: str) -> bool:

@@ -30,7 +30,7 @@ answerback = ""   # the reply to WRU (who are you), up to 20 characters; empty: 
 operator_code = "" # opens SETTINGS, and installing an update, at the Teletype (letters and figures).
                     # Set here or with `ttystation setup` only; with none, both stay locked.
 # Programs that are switched on. Remove a name to hide it.
-programs = ["about", "news", "weather", "telegram", "photo", "hangman", "guess", "tictactoe", "ticker", "headline", "banner", "baudot"]
+programs = ["about", "news", "weather", "telegram", "photo", "hangman", "guess", "tictactoe", "ticker", "headline", "wolfpack", "banner", "baudot"]
 # TELEX joins the menu by itself once the station is on the telex network ([telex] below).
 # Main menu, in order: a program name, or a submenu { key, title, programs }.
 # A short main menu prints faster. A submenu left with one program shows that
@@ -41,7 +41,7 @@ menu = [
   "telegram",
   "telex",
   { key = "P", title = "PRINT SOMETHING TO TAKE HOME", programs = ["photo", "banner", "baudot"] },
-  { key = "G", title = "GAMES", programs = ["hangman", "guess", "tictactoe", "ticker", "headline"] },
+  { key = "G", title = "GAMES", programs = ["hangman", "guess", "tictactoe", "ticker", "headline", "wolfpack"] },
 ]
 submenu_timeout = 120   # seconds a submenu waits for a choice before going back
 calibration_file = "calibration.toml"   # written by `ttystation calibrate`, loaded on top of this file
@@ -61,6 +61,7 @@ win = 1                 # a game won
 received = 1            # something arrived for the visitor, e.g. their photo
 done = 2                # a keepsake (photo, banner, name) is ready to tear off
 attention = 1           # the visitor must act, e.g. the photo address changed
+alarm = 2               # something bad in a game, e.g. a torpedo in WOLFPACK
 bulletin = 5            # a big story on the wire in idle mode
 long_seconds = 60       # after printing this long, a prompt rings once (news, about)
 
@@ -145,7 +146,7 @@ feed_lines = 6
 idle_timeout = 300
 
 [ticker]
-# THE 1929 STOCK MARKET: five days on the ticker with 1,000 dollars, then the crash.
+# THE 1929 STOCK MARKET: a week on the ticker with 1,000 dollars, then the crash.
 feed_lines = 6
 idle_timeout = 300
 
@@ -164,6 +165,14 @@ brief_headlines = []    # your own IN OTHER NEWS lines, e.g. ["{NAME} OPENS {THI
 # headline = "{ANIMAL} OPENS BAKERY IN {PLACE}"
 # deck = "LINE AROUND THE BLOCK: {NAME} BUYS FIRST LOAF"
 # story = "{PLACE}, {DATE} (TELETYPE) -- THE NEW BAKERY SOLD {NUMBER} PIES BY NOON."
+
+[wolfpack]
+# WOLFPACK: escort a convoy past hidden U-boats on a 6 by 6 grid.
+u_boats = 2             # 1 for an easier game, or 2
+turns = 16              # shots until the convoy reaches port
+report = true           # a signal to the Admiralty to take home, when the convoy gets in
+feed_lines = 6
+idle_timeout = 300
 
 [banner]
 max_chars = 20          # longest name accepted

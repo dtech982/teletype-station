@@ -7,8 +7,8 @@ A visitor picks an option on the Teletype keyboard and the machine prints the
 result: a short introduction to the machine, wire news, a weather report, a telegram they compose, their photo
 as character art, a game
 (hangman, the machine guessing a number they think of, tick-tack-toe, a week
-on the 1929 stock market, or a newspaper front page made from five words
-they give), their name as a
+on the 1929 stock market, a newspaper front page made from five words
+they give, or a convoy to escort past U-boats), their name as a
 block-letter banner to tear off and keep, or their name in Baudot code with an
 explanation of how the machine sends it. Everything
 runs in an on-screen simulator, so the software can be developed and
@@ -34,6 +34,7 @@ GAMES
   O  TICK-TACK-TOE
   S  THE 1929 STOCK MARKET
   F  MAKE THE FRONT PAGE
+  U  WOLFPACK: ESCORT THE CONVOY
 TYPE A LETTER, OR JUST CAR RET. FOR THE MAIN MENU.
 SELECTION:
 ```
@@ -307,7 +308,8 @@ menu never ring.
 | A game is won | 1 |
 | A visitor's photo arrives | 1 |
 | A photo, banner or name in code is ready to tear off | 2 |
-| The visitor must act, e.g. the photo address changed | 1 |
+| The visitor must act, e.g. the photo address changed, a periscope sighted | 1 |
+| Something bad in a game, e.g. a torpedo (`alarm`) | 2 |
 | A long printout (60 s or more, e.g. news, About) ends and the machine waits | 1 |
 
 A bell that has already rung counts, so a finished photo doesn't ring again
@@ -461,6 +463,43 @@ AN ECONOMIST SAYS STOCKS ARE AT 'A PERMANENTLY HIGH PLATEAU.'
 - GM, RCA and U.S. Steel (X on the tape) led the 1929 market. Prices are
   simplified for the game and differ each time; RCA swings hardest, steel
   least. The 1932 lows are the real ones.
+
+## Wolfpack
+
+Under GAMES. The visitor commands the escort of a convoy of three merchant
+ships bound for Liverpool, through a pack of U-boats hidden on a 6 by 6
+grid (columns A to F, rows 1 to 6). Each U-boat is two squares long, and
+they never touch, not even corner to corner. Each turn is one shot:
+
+```
+FIRE AT: D4
+D4 MISS. ASDIC CONTACT.
+PERISCOPE SIGHTED, ROW 5.
+FIRE AT: D5
+D5 HIT. U-BOAT DAMAGED.
+LIVERPOOL IN 3 TURNS.
+```
+
+- ASDIC CONTACT (the Royal Navy's sonar): a U-boat is in a square next to
+  the shot, corners included.
+- Each U-boat has a hidden clock. When it runs out, the U-boat torpedoes a
+  ship (the bell rings twice, `[bell] alarm`), then dives and slips away
+  to a new hiding place: what was learned about it is lost. A turn before,
+  a lookout sights its periscope and the bell rings once, so the visitor
+  can go for it. A hit puts a U-boat off its attack for a few turns.
+- The game ends when the U-boats are sunk, when the convoy reaches port
+  (`turns`, 16 shots), or when every ship is lost. A convoy that gets in
+  earns a signal to the Admiralty, between tear lines: the U-boats sunk,
+  the shots fired, the ships and cargoes that arrived and those lost, and
+  CONVOY INTACT, CONVOY ARRIVES or HEAVY LOSSES (`report = false` for just
+  the last line).
+- Keys are forgiven: on a Teletype keyboard Q W E R T Y are the figures 1
+  to 6, so BR is read as B4, and a keyboard left in FIGS sends ?4 for B4,
+  read as B4 too. Row first (4B) works. `?` prints the shots so far (X a
+  hit, - a miss); a blank line gives up.
+- `u_boats = 1` makes an easier game. The clocks were tuned by playing
+  thousands of games with a bot that shoots like a visitor: with two
+  U-boats, about four games in five end with two or three ships saved.
 
 ## Make the front page
 
@@ -1200,7 +1239,7 @@ scripts/          One-line installers (also served at teletype-station.vercel.ap
   telegrams.py    Telegrams at the station: typing them, delivery slips, holding web ones
   wordfilter.py   The profanity filter
   programs/       About, news, weather, telegram, photo, games (hangman, guess, tick-tack-toe,
-                  1929 stock market, front page), name banner, name in Baudot
+                  1929 stock market, front page, wolfpack), name banner, name in Baudot
 tests/            python -m unittest
 ```
 

@@ -294,7 +294,7 @@ class MenuTests(unittest.TestCase):
         self.assertEqual([e.key for e in menu], ["A", "N", "T", "P", "G"])
         games = menu[-1]
         self.assertEqual(games.title, "GAMES")
-        self.assertEqual([p.key for p in games.items], ["H", "G", "O", "S", "F"])
+        self.assertEqual([p.key for p in games.items], ["H", "G", "O", "S", "F", "U"])
 
     def test_one_program_left_in_a_category_shows_directly(self):
         self.config["station"]["programs"] = ["about", "news", "hangman"]
