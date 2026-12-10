@@ -180,9 +180,10 @@ DEFAULTS: dict = {
         "brief_headlines": [],  # more IN OTHER NEWS headlines, e.g. ["{NAME} OPENS {THING} MUSEUM"]
     },
     "wolfpack": {
-        "u_boats": 2,           # 1 for an easier game, 2
-        "turns": 16,            # shots until the convoy reaches port
-        "report": True,         # a signal to the Admiralty to take home, when the convoy gets in
+        "u_boats": 2,           # 1 for an easier game, 2, or 3 for a whole wolfpack (Arctic convoys add one)
+        "turns": 0,             # shots until port; 0: by the convoy's speed (16 to 23)
+        "report": True,         # in the record: a signal to the Admiralty for each convoy
+        "roll": True,           # in the record: the ships and U-boats lost; and a running count
         "feed_lines": 6,
         "idle_timeout": 300,
     },

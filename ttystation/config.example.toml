@@ -167,10 +167,11 @@ brief_headlines = []    # your own IN OTHER NEWS lines, e.g. ["{NAME} OPENS {THI
 # story = "{PLACE}, {DATE} (TELETYPE) -- THE NEW BAKERY SOLD {NUMBER} PIES BY NOON."
 
 [wolfpack]
-# WOLFPACK: escort a convoy past hidden U-boats on a 6 by 6 grid.
-u_boats = 2             # 1 for an easier game, or 2
-turns = 16              # shots until the convoy reaches port
-report = true           # a signal to the Admiralty to take home, when the convoy gets in
+# WOLFPACK: escort convoys past U-boats hidden on an 8 by 8 grid, 1941 to 1945.
+u_boats = 2             # 1 for an easier game, 2, or 3 (Arctic convoys add one)
+turns = 0               # shots until port; 0: by the convoy's speed (16 to 23)
+report = true           # in the record: a signal to the Admiralty for each convoy
+roll = true             # in the record: the ships and U-boats lost; and a running count
 feed_lines = 6
 idle_timeout = 300
 

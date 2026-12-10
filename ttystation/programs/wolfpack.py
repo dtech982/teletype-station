@@ -1,9 +1,9 @@
 """Wolfpack: escort a convoy through a pack of hidden U-boats.
 
-The visitor commands the escort of a convoy of three merchant ships bound for
-Liverpool. Two U-boats (or one: [wolfpack] u_boats) lie hidden on a 6 by 6
-grid, columns A to F and rows 1 to 6, each two squares long; they never
-touch, not even corner to corner. Each turn the visitor fires at a square:
+The visitor commands an escort guarding three ships of a wartime convoy.
+U-boats lie hidden on an 8 by 8 grid, columns A to H and rows 1 to 8, one
+three squares long and the others two; they never touch, not even corner to
+corner. Each turn the visitor fires at a square:
 
     FIRE AT: D4
     D4 MISS. ASDIC CONTACT.
@@ -12,20 +12,36 @@ touch, not even corner to corner. Each turn the visitor fires at a square:
     C5 HIT. U-BOAT DAMAGED.
 
 ASDIC CONTACT means a U-boat is in a square next to the shot (corners
-count). Each U-boat has a hidden clock: when it runs out the U-boat
+count); in a gale, heavy seas make ASDIC miss some contacts, so a plain
+MISS proves less. Each U-boat has a hidden clock: when it runs out it
 torpedoes a ship, then dives and slips away to a new hiding place, so what
 was learned about it is lost. One turn before, a lookout sights its
-periscope (and the bell rings once), so the visitor can go for it. A hit
-puts a U-boat off its attack for a few turns.
+periscope (the bell rings once). A hit puts a U-boat off its attack.
 
-The game ends when every U-boat is sunk, when the convoy reaches Liverpool
-(after [wolfpack] turns shots), or when it is all sunk. A convoy that
-arrives gets a signal to the Admiralty to take home, between tear lines.
+A session is a run of convoys in one stretch of the war. The escort sails
+each one home from where the last arrived, as escort groups did: west with
+an ON or ONS convoy from Liverpool, back east with an HX or SC, now and then
+north to Russia with a PQ or JW convoy and back with a QP or RA, or an AT
+troop convoy from New York, as the date allows. The convoy's speed sets the turns: a slow convoy is longer under
+attack. The ships are steam merchants, tankers, Liberty and Victory ships
+and troopships, each type in the years it sailed, with cargo for the route.
+A ship that is sunk is not seen again in the session; one that arrives may
+sail again from where it arrived.
 
-Keys forgiven: a visitor who forgets FIGS types BR for B4 (on a Teletype
-keyboard Q W E R T Y are the figures 1 to 6), and one whose keyboard is
-still in FIGS from the last answer types ?4 (FIGS B is ?), and both are read
-as B4. Row first (4B) works too. ? alone prints the shots so far.
+After each game a line gives the session's losses so far; when the
+visitor stops playing, the record prints once, between tear lines to take
+home: a signal to the Admiralty for each convoy, then the ships lost the
+way the official loss lists wrote them (the date, the ship, the convoy, how
+and where, the dead and survivors), then the U-boats sunk, a line each.
+U-boats are recorded by type, not by number: every number was a real boat,
+and a game should not invent the fate of a real crew.
+
+Ship names are made up. Convoy numbers follow the real series for the date,
+approximately.
+
+Keys forgiven: Q W E R T Y U I are the figures 1 to 8 on a Teletype
+keyboard, so BR is read as B4; a keyboard left in FIGS sends ?4, read as B4
+too; row first (4B) works. M (or ?) prints the shots so far.
 
 The game itself (Game) prints nothing: fire() returns events, and the
 program words them, so it can be played and tested without a Teletype.
@@ -35,28 +51,291 @@ from __future__ import annotations
 
 import random
 from dataclasses import dataclass, field
+from datetime import date, timedelta
 
 from ..baudot import table_for
 from ..terminal import Teletype
 from .base import Program
-from .games import IDLE_MESSAGE, play_again
+from .games import IDLE_MESSAGE
 
-SIZE = 6
-COLUMNS = "ABCDEF"
-LENGTH = 2           # squares in a U-boat
+SIZE = 8
+COLUMNS = "ABCDEFGH"
+LENGTHS = (3, 2, 2)      # the U-boats' lengths, the first n of them
 # The clocks, in turns: first attacks (one per U-boat), after an attack, and
 # how far a hit puts a U-boat off. Tuned with tests/test_wolfpack.py's bots.
-START_CLOCKS = (8, 11)
-RELOAD = 7
+START_CLOCKS = (12, 15, 18)
+RELOAD = 9
 HIT_DELAY = 4
-TURNS = 16           # shots until the convoy reaches port (the default)
-PORT = "LIVERPOOL"
+GALE_HEARING = 0.5       # in a gale, the share of contacts ASDIC still reports
 
-SHIPS = ("ARDMORE", "BELLHAVEN", "CORVUS", "GLENROSS", "KITTIWAKE", "MARLOW STAR",
-         "PENRITH", "SILVERDALE", "TREVOSE BAY", "DUNMORE", "LOCH AWE", "NORTHGATE")
-CARGOES = ("WHEAT", "STEEL", "FUEL OIL", "BEEF", "TIMBER", "SUGAR", "TRUCKS", "AIRCRAFT PARTS",
-           "COPPER", "FLOUR", "TINNED MILK", "MACHINE TOOLS")
+# ── The war ─────────────────────────────────────────────────────────────────
 
+FIRST_SAILING = date(1941, 8, 1)
+LAST_START = date(1944, 12, 1)
+VE_DAY = date(1945, 5, 8)
+NEW_YORK_FROM = date(1942, 9, 15)   # HX and SC sailed from New York, ON to it, from here
+
+
+@dataclass(frozen=True)
+class Route:
+    series: str
+    eastbound: bool         # towards Britain or Russia, loaded; westbound: often in ballast
+    start: str              # where the escort must be to sail with it: AMERICA, BRITAIN or RUSSIA
+    end: str
+    knots: int
+    turns: int              # shots until port
+    days: int               # the crossing
+    first: date             # the series' first and last sailing, and their numbers,
+    first_number: int       # for a convoy number that fits the date
+    last: date
+    last_number: int
+    arctic: bool = False
+    troops: bool = False
+
+
+A, B, R = "AMERICA", "BRITAIN", "RUSSIA"
+ROUTES = (
+    Route("HX", True, A, B, 9, 20, 14, date(1939, 9, 16), 1, date(1945, 5, 23), 358),
+    Route("SC", True, A, B, 7, 23, 17, date(1940, 8, 15), 1, date(1945, 5, 25), 177),
+    Route("ON", False, B, A, 9, 20, 14, date(1941, 7, 26), 1, date(1945, 5, 27), 305),
+    Route("ONS", False, B, A, 7, 23, 17, date(1943, 3, 15), 1, date(1945, 5, 26), 51),
+    Route("PQ", True, B, R, 8, 22, 10, date(1941, 9, 28), 1, date(1942, 9, 2), 18, arctic=True),
+    Route("QP", False, R, B, 8, 22, 10, date(1941, 9, 28), 1, date(1942, 11, 17), 15, arctic=True),
+    Route("JW", True, B, R, 8, 22, 10, date(1942, 12, 15), 51, date(1945, 4, 16), 66, arctic=True),
+    Route("RA", False, R, B, 8, 22, 10, date(1942, 12, 30), 51, date(1945, 5, 23), 67, arctic=True),
+    Route("AT", True, A, B, 14, 16, 10, date(1942, 3, 1), 1, date(1945, 5, 1), 100, troops=True),
+)
+RARE = 0.08              # how often an Arctic or troop convoy sails, when one can
+
+TYPES = {
+    "merchant": "STEAM MERCHANT",
+    "tanker": "MOTOR TANKER",
+    "liberty": "LIBERTY SHIP",
+    "victory": "VICTORY SHIP",
+    "troopship": "TROOPSHIP",
+}
+SINCE = {"liberty": date(1942, 3, 1), "victory": date(1944, 6, 1)}
+NAMES = {
+    "merchant": ("ARDMORE", "BELLHAVEN", "CORVUS", "GLENROSS", "KITTIWAKE", "MARLOW STAR",
+                 "PENRITH", "SILVERDALE", "TREVOSE BAY", "DUNMORE", "LOCH AWE", "NORTHGATE",
+                 "CRAIGMILL", "HOLMBURY HEAD", "RAVENSCAR", "STRATHGOWAN", "WESTWOOD PARK",
+                 "FENWICK GRANGE", "ALDERNEY ROSE", "BRAEMOOR", "CALDERDALE", "MOSSFORD",
+                 "TORRIDON BAY", "WHITBY ABBEY"),
+    "tanker": ("SILVER FERN", "CASPIAN STAR", "ORLANDO BAY", "MARIGOLD", "THAMES PEARL",
+               "NORTH LIGHT", "CORDOVA", "AMBER WAVE", "HELVELLYN", "BRIGHTSTONE",
+               "SOLWAY FIRTH", "ARCADY"),
+    "liberty": ("SILAS WHITCOMB", "EZRA T. CALDWELL", "MARTHA BRANDON", "JOSIAH PENROSE",
+                "HIRAM ASHBY", "CLARA MAYFIELD", "ELIAS VANDERMEER", "THADDEUS COLBY",
+                "OBADIAH FENN", "LUCINDA HALE", "AMOS W. KEMP", "JEDEDIAH STROUD",
+                "HORACE PELLINGTON", "ABIGAIL ROWE", "CORNELIUS DRAKE", "WINSLOW TABOR"),
+    "victory": ("MILLHAVEN VICTORY", "CEDAR BLUFF VICTORY", "PINE HOLLOW VICTORY",
+                "ASHGROVE VICTORY", "LAKEMONT VICTORY", "STONEBRIDGE VICTORY",
+                "ELM RIDGE VICTORY", "FAIRCREST VICTORY", "GLENWOOD VICTORY", "OAKMERE VICTORY"),
+    "troopship": ("AVALON STAR", "LADY GLENCAIRN", "CORONA BAY", "ARCADIAN", "SOVEREIGN BELLE",
+                  "NORTHERN EMPRESS", "CAPE ORMOND", "QUEEN OF THE WEST"),
+}
+# Made-up names when a long session has used every one: Empire ships were
+# the British government's own, all named EMPIRE something.
+SPARE = ("ARROW", "BEACON", "CHAMPION", "DAWN", "EAGLE", "FALCON", "GUARDIAN", "HARVEST",
+         "ISLAND", "JUSTICE", "KESTREL", "LANCER", "MEADOW", "NORSEMAN", "OUTPOST", "PILGRIM")
+CARGO = {
+    "east": ("WHEAT", "STEEL", "BEEF", "TIMBER", "SUGAR", "TRUCKS", "AIRCRAFT PARTS", "COPPER",
+             "FLOUR", "TINNED MILK", "MACHINE TOOLS", "AMMUNITION", "BACON", "CHEESE", "COTTON"),
+    "oil": ("FUEL OIL", "AVIATION SPIRIT", "PETROL"),
+    "west": ("IN BALLAST", "IN BALLAST", "IN BALLAST", "COAL", "WHISKY", "CHINA CLAY",
+             "MAIL AND GENERAL CARGO", "MACHINERY"),
+    "russia": ("TANKS", "FIGHTER AIRCRAFT", "TRUCKS", "AMMUNITION", "ALUMINUM", "RAILWAY ENGINES"),
+    "from russia": ("IN BALLAST", "IN BALLAST", "TIMBER"),
+}
+BALLAST = "IN BALLAST"
+
+
+def month_day(day: date, pad: bool = False) -> str:
+    """'OCT 14 1942'; padded, 'MAR  8 1944', so a column of them lines up."""
+    return f"{day:%b} {day.day:>{2 if pad else 1}} {day.year}".upper()
+
+
+def convoy_number(route: Route, day: date) -> int:
+    span = (route.last - route.first).days
+    share = min(1.0, max(0.0, (day - route.first).days / span))
+    return route.first_number + round(share * (route.last_number - route.first_number))
+
+
+def routes_for(day: date, start: str = "") -> tuple[list[Route], list[Route]]:
+    """The routes sailing on a day from where the escort is (anywhere, at
+    first): the usual ones, and the rare. From Russia the only way home is
+    the Arctic, so there those are the usual ones."""
+    sailing = [r for r in ROUTES if r.first <= day <= r.last]
+    if start:
+        here = [r for r in sailing if r.start == start] or sailing
+    else:
+        here = [r for r in sailing if r.start != R]   # a session does not begin in Russia
+    usual = [r for r in here if not (r.arctic or r.troops) or r.start == R]
+    return usual, [r for r in here if r not in usual]
+
+
+def ports(route: Route, day: date) -> tuple[str, str]:
+    """Where a convoy sails from and to."""
+    america = "NEW YORK" if day >= NEW_YORK_FROM else "HALIFAX"
+    if route.series == "PQ":
+        return "REYKJAVIK", "MURMANSK"
+    if route.series == "QP":
+        return "MURMANSK", "REYKJAVIK"
+    if route.series == "JW":
+        return "LOCH EWE", "KOLA INLET"
+    if route.series == "RA":
+        return "KOLA INLET", "LOCH EWE"
+    if route.series == "AT":
+        return "NEW YORK", "LIVERPOOL"
+    return (america, "LIVERPOOL") if route.eastbound else ("LIVERPOOL", america)
+
+
+# ── Ships, convoys and the session ──────────────────────────────────────────
+
+@dataclass
+class Ship:
+    name: str
+    kind: str
+    tons: int
+    complement: int
+    cargo: str = ""
+    sunk: bool = False
+    dead: int = 0
+    came_with: str = ""       # the convoy she last arrived with, when she sails again
+
+    @property
+    def description(self) -> str:
+        return TYPES[self.kind]
+
+
+@dataclass
+class Convoy:
+    route: Route
+    number: int
+    sailed: date
+    origin: str
+    port: str
+    ships: list[Ship]
+
+    @property
+    def name(self) -> str:
+        return f"{self.route.series} {self.number}"
+
+    def day(self, turn: int, turns: int) -> date:
+        """The date of something that happens on a turn."""
+        return self.sailed + timedelta(days=round(turn * self.route.days / max(1, turns)))
+
+
+@dataclass
+class Loss:
+    day: date
+    convoy: str
+    ship: Ship | None = None      # a ship lost
+    u_boat: "Boat | None" = None  # or a U-boat sunk
+    arctic: bool = False
+
+
+@dataclass
+class Session:
+    """The convoys one visitor escorts, from the first game to walking away."""
+    rng: random.Random
+    day: date = FIRST_SAILING
+    at: str = ""              # where the escort is: AMERICA, BRITAIN, RUSSIA ("" at first)
+    games: int = 0
+    began: date | None = None   # the first convoy's sailing
+    ended: date | None = None   # the last one's arrival
+    losses: list[Loss] = field(default_factory=list)
+    names_used: set[str] = field(default_factory=set)      # sunk: never again
+    arrived: list[tuple[Ship, str]] = field(default_factory=list)   # ship, and where
+    signals: list[tuple[date, str]] = field(default_factory=list)   # one a convoy
+    got_in: int = 0           # convoys that reached port
+
+    def __post_init__(self) -> None:
+        span = (LAST_START - FIRST_SAILING).days
+        self.day = FIRST_SAILING + timedelta(days=self.rng.randint(0, span))
+
+    def next_sailing(self, convoy: "Convoy") -> None:
+        """The escort's next convoy sails a few days after this one arrives,
+        from where it arrived."""
+        self.began = self.began or convoy.sailed
+        self.ended = convoy.sailed + timedelta(days=convoy.route.days)
+        self.day = self.ended + timedelta(days=self.rng.randint(3, 8))
+        self.at = convoy.route.end
+
+    @property
+    def war_over(self) -> bool:
+        return self.day >= VE_DAY
+
+
+def make_ship(kind: str, rng: random.Random, taken: set[str]) -> Ship:
+    free = [n for n in NAMES[kind] if n not in taken]
+    if free:
+        name = rng.choice(free)
+    else:
+        name = next((f"EMPIRE {w}" for w in rng.sample(SPARE, len(SPARE))
+                     if f"EMPIRE {w}" not in taken), f"EMPIRE {rng.randint(100, 999)}")
+    taken.add(name)
+    if kind == "merchant":
+        return Ship(name, kind, rng.randint(30, 75) * 100 + rng.randint(0, 99), rng.randint(38, 55))
+    if kind == "tanker":
+        return Ship(name, kind, rng.randint(60, 105) * 100 + rng.randint(0, 99), rng.randint(40, 56))
+    if kind == "liberty":
+        return Ship(name, kind, rng.randint(7170, 7210), rng.randint(41, 44) + rng.randint(15, 25))
+    if kind == "victory":
+        return Ship(name, kind, rng.randint(7600, 7660), rng.randint(84, 96))
+    return Ship(name, kind, rng.randint(110, 210) * 100, rng.randint(12, 30) * 100 + rng.randint(220, 380))
+
+
+def cargo_for(ship: Ship, route: Route, rng: random.Random) -> str:
+    if ship.kind == "troopship":
+        return "TROOPS"
+    if not route.eastbound:
+        if ship.kind == "tanker":
+            return BALLAST
+        return rng.choice(CARGO["from russia" if route.arctic else "west"])
+    if ship.kind == "tanker":
+        return rng.choice(CARGO["oil"])
+    return rng.choice(CARGO["russia"] if route.arctic else CARGO["east"])
+
+
+def next_convoy(session: Session) -> Convoy:
+    """The next convoy to sail, from the session's date."""
+    rng, day = session.rng, session.day
+    usual, rare = routes_for(day, session.at)
+    route = rng.choice(rare) if rare and (not usual or rng.random() < RARE) else rng.choice(usual)
+    origin, port = ports(route, day)
+    kinds = ["merchant", "merchant", "tanker"]
+    if route.series in ("HX", "ON", "PQ", "QP", "JW", "RA"):
+        kinds += [k for k in ("liberty", "victory") if day >= SINCE[k]] * 2
+    if route.troops:
+        picks = ["troopship", rng.choice(["tanker"] + (["victory"] if day >= SINCE["victory"] else [])),
+                 "tanker"]
+    else:
+        picks = [rng.choice(kinds) for _ in range(3)]
+    ships: list[Ship] = []
+    back = [(s, p) for s, p in session.arrived if p == origin and s.kind in picks
+            and s.kind != "troopship"]
+    if back and rng.random() < 0.5:
+        ship, _ = rng.choice(back)
+        session.arrived = [(s, p) for s, p in session.arrived if s is not ship]
+        picks.remove(ship.kind)
+        ship.sunk, ship.dead = False, 0
+        ships.append(ship)
+    taken = session.names_used | {s.name for s, _ in session.arrived} | {s.name for s in ships}
+    ships += [make_ship(kind, rng, taken) for kind in picks]
+    for ship in ships:
+        ship.cargo = cargo_for(ship, route, rng)
+    rng.shuffle(ships)
+    return Convoy(route, convoy_number(route, day), day, origin, port, ships)
+
+
+def gale_likely(convoy: Convoy) -> float:
+    if convoy.route.arctic:
+        return 0.6
+    return 0.45 if convoy.sailed.month in (11, 12, 1, 2, 3) else 0.2
+
+
+# ── The board ───────────────────────────────────────────────────────────────
 
 def square_name(square: int) -> str:
     return f"{COLUMNS[square % SIZE]}{square // SIZE + 1}"
@@ -69,19 +348,19 @@ def neighbors(square: int) -> set[int]:
             if 0 <= r < SIZE and 0 <= c < SIZE and (r, c) != (row, col)}
 
 
-def placements() -> list[tuple[int, ...]]:
-    """Every place a U-boat can lie."""
+def placements(length: int) -> list[tuple[int, ...]]:
+    """Every place a U-boat of a length can lie."""
     out = []
     for row in range(SIZE):
         for col in range(SIZE):
-            if col + LENGTH <= SIZE:
-                out.append(tuple(row * SIZE + col + i for i in range(LENGTH)))
-            if row + LENGTH <= SIZE:
-                out.append(tuple((row + i) * SIZE + col for i in range(LENGTH)))
+            if col + length <= SIZE:
+                out.append(tuple(row * SIZE + col + i for i in range(length)))
+            if row + length <= SIZE:
+                out.append(tuple((row + i) * SIZE + col for i in range(length)))
     return out
 
 
-PLACEMENTS = placements()
+PLACEMENTS = {length: placements(length) for length in set(LENGTHS)}
 
 
 def reader(variant: str = "us"):
@@ -118,17 +397,13 @@ class Boat:
     squares: tuple[int, ...]
     clock: int
     hits: set[int] = field(default_factory=set)
+    type: str = "VIIC"
+    crew: int = 48
+    dead: int = 0
 
     @property
     def sunk(self) -> bool:
         return set(self.squares) <= self.hits
-
-
-@dataclass
-class Ship:
-    name: str
-    cargo: str
-    sunk: bool = False
 
 
 @dataclass
@@ -143,17 +418,23 @@ class Event:
 
 
 class Game:
-    def __init__(self, rng: random.Random, u_boats: int = 2, turns: int = TURNS):
+    def __init__(self, rng: random.Random, u_boats: int = 2, convoy: Convoy | None = None,
+                 gale: bool | None = None, turns: int = 0):
         self.rng = rng
-        self.turns_left = turns
-        self.turns = turns
-        names = rng.sample(SHIPS, 3)
-        self.ships = [Ship(name, cargo) for name, cargo in zip(names, rng.sample(CARGOES, 3))]
-        self.convoy = f"HX {rng.randint(100, 299)}"
-        self.fired: dict[int, bool] = {}   # square: hit
+        self.convoy = convoy or next_convoy(Session(rng))
+        self.ships = self.convoy.ships
+        self.gale = rng.random() < gale_likely(self.convoy) if gale is None else gale
+        self.turns = turns or self.convoy.route.turns
+        self.turns_left = self.turns
+        self.fired: dict[int, str] = {}    # square: hit, near or miss, as reported
         self.boats: list[Boat] = []
-        for clock in START_CLOCKS[:max(1, min(2, u_boats))]:
-            self.boats.append(Boat(self.hiding_place(), clock))
+        count = max(1, min(len(LENGTHS), u_boats + (1 if self.convoy.route.arctic else 0)))
+        for length, clock in zip(LENGTHS[:count], START_CLOCKS):
+            boat = Boat(self.hiding_place(length), clock)
+            boat.type, boat.crew = (("VIIC", rng.randint(44, 52)) if rng.random() < 0.75
+                                    else ("IXC", rng.randint(48, 56)))
+            self.boats.append(boat)
+        self.losses: list[Loss] = []
         self.over = False
 
     # The state ----------------------------------------------------------
@@ -168,7 +449,10 @@ class Game:
     def shots(self) -> int:
         return len(self.fired)
 
-    def hiding_place(self, moving: Boat | None = None) -> tuple[int, ...]:
+    def today(self) -> date:
+        return self.convoy.day(self.turns - self.turns_left + 1, self.turns)
+
+    def hiding_place(self, length: int, moving: Boat | None = None) -> tuple[int, ...]:
         """A place for a U-boat clear of the others (corners too) and, for
         one slipping away, of every square already fired at (one there
         could never be found)."""
@@ -179,9 +463,9 @@ class Game:
                     taken |= {square} | neighbors(square)
         if moving:
             taken |= set(self.fired)
-        free = [p for p in PLACEMENTS if not taken & set(p)]
+        free = [p for p in PLACEMENTS[length] if not taken & set(p)]
         if not free:
-            return moving.squares if moving else self.rng.choice(PLACEMENTS)
+            return moving.squares if moving else self.rng.choice(PLACEMENTS[length])
         return self.rng.choice(free)
 
     # A turn -------------------------------------------------------------
@@ -191,17 +475,21 @@ class Game:
         assert not self.over and square not in self.fired
         events: list[Event] = []
         target = next((b for b in self.afloat() if square in b.squares), None)
-        self.fired[square] = target is not None
         if target:
+            self.fired[square] = "hit"
             target.hits.add(square)
             if target.sunk:
+                self.record_sinking(target)
                 events.append(Event("sunk", square, left=len(self.afloat())))
             else:
                 target.clock += HIT_DELAY
                 events.append(Event("hit", square))
-        elif any(neighbors(square) & set(b.squares) for b in self.afloat()):
+        elif (any(neighbors(square) & set(b.squares) for b in self.afloat())
+              and (not self.gale or self.rng.random() < GALE_HEARING)):
+            self.fired[square] = "near"
             events.append(Event("near", square))
         else:
+            self.fired[square] = "miss"
             events.append(Event("miss", square))
         if not self.afloat():
             self.over = True
@@ -211,12 +499,12 @@ class Game:
             boat.clock -= 1
             if boat.clock <= 0:
                 ship = self.rng.choice(self.ships_left())
-                ship.sunk = True
+                self.sink(ship)
                 events.append(Event("torpedo", ship=ship))
                 if not self.ships_left():
                     self.over = True
                     return events + [Event("lost")]
-                boat.squares, boat.hits = self.hiding_place(boat), set()
+                boat.squares, boat.hits = self.hiding_place(len(boat.squares), boat), set()
                 boat.clock = RELOAD
                 events.append(Event("away"))
             elif boat.clock == 1:
@@ -231,39 +519,96 @@ class Game:
             events.append(Event("port", left=self.turns_left))
         return events
 
+    def sink(self, ship: Ship) -> None:
+        """A ship torpedoed: how many of her people are lost."""
+        rng = self.rng
+        if ship.kind == "troopship":
+            share = rng.uniform(0.05, 0.35)
+        elif rng.random() < {"tanker": 0.25, "merchant": 0.1}.get(ship.kind, 0.08):
+            share = 1.0                                   # lost with all hands
+        else:
+            share = rng.uniform(*{"tanker": (0.2, 0.9)}.get(ship.kind, (0.0, 0.6)))
+        if self.gale and share < 1:
+            share = min(0.95, share + 0.15)
+        if self.convoy.route.arctic and share < 1:
+            share = min(0.98, share + 0.25)               # minutes, in that water
+        ship.sunk = True
+        ship.dead = round(ship.complement * share)
+        self.losses.append(Loss(self.today(), self.convoy.name, ship=ship,
+                                arctic=self.convoy.route.arctic))
+
+    def record_sinking(self, boat: Boat) -> None:
+        rng = self.rng
+        survivors = 0 if rng.random() < 0.55 else rng.randint(1, min(20, boat.crew - 1))
+        boat.dead = boat.crew - survivors
+        self.losses.append(Loss(self.today(), self.convoy.name, u_boat=boat,
+                                arctic=self.convoy.route.arctic))
+
     # The ending ---------------------------------------------------------
 
     def grade(self) -> str:
-        return {3: "CONVOY INTACT. COMMENDATION.", 2: "CONVOY ARRIVES. WELL DONE.",
-                1: "HEAVY LOSSES."}.get(len(self.ships_left()), "CONVOY LOST.")
+        left = len(self.ships_left())
+        troops_lost = any(s.sunk and s.kind == "troopship" for s in self.ships)
+        if left == 0:
+            return "CONVOY LOST."
+        if troops_lost or left == 1:
+            return "HEAVY LOSSES."
+        return "CONVOY ARRIVES. WELL DONE." if left == 2 else "CONVOY INTACT. COMMENDATION."
 
-    def report(self) -> list[str]:
-        """The signal to the Admiralty, for a convoy that got in."""
+    def signal(self) -> tuple[date, str]:
+        """The convoy's signal to the Admiralty, for the record: when, and
+        what became of it."""
+        convoy = self.convoy
         sunk = len(self.boats) - len(self.afloat())
-        arrived = [f"{s.name}, {s.cargo}." for s in self.ships_left()]
-        lost = [f"{s.name}, {s.cargo}." for s in self.ships if s.sunk]
-        lines = ["SIGNAL", "FROM ESCORT COMMANDER   TO ADMIRALTY",
-                 f"CONVOY {self.convoy} ARRIVED {PORT}.",
-                 f"U-BOATS SUNK {sunk} OF {len(self.boats)}. SHOTS FIRED {self.shots}.",
-                 "ARRIVED: " + " ".join(arrived)]
-        if lost:
-            lines.append("LOST: " + " ".join(lost))
-        lines.append(self.grade())
-        return lines
+        fight = (f"U-BOATS SUNK {sunk} OF {len(self.boats)}, {self.shots} "
+                 f"SHOT{'S' if self.shots != 1 else ''}.")
+        if not self.over:
+            return self.today(), f"CONVOY {convoy.name}: THE ESCORT TURNED FOR HOME. {fight}"
+        left = len(self.ships_left())
+        if not left:
+            last = max((loss.day for loss in self.losses if loss.ship), default=self.today())
+            return last, f"CONVOY {convoy.name} LOST. {fight}"
+        return (convoy.day(self.turns, self.turns),
+                f"CONVOY {convoy.name} ARRIVED {convoy.port}, {left} OF {len(self.ships)} "
+                f"SHIPS. {fight} {self.grade()}")
 
+
+# ── What the Teletype types ─────────────────────────────────────────────────
 
 def chart(game: Game) -> list[str]:
-    """The shots so far: X a hit, - a miss."""
-    marks = {s: "X" if hit else "-" for s, hit in game.fired.items()}
+    """The shots so far: X a hit, O ASDIC contact, - a miss."""
+    marks = {"hit": "X", "near": "O", "miss": "-"}
     lines = ["  " + " ".join(COLUMNS)]
     for row in range(SIZE):
-        lines.append(f"{row + 1} " + " ".join(marks.get(row * SIZE + c, ".") for c in range(SIZE)))
+        lines.append(f"{row + 1} " + " ".join(marks.get(game.fired.get(row * SIZE + c, ""), ".")
+                                             for c in range(SIZE)))
     return lines
+
+
+def ship_line(ship: Ship) -> str:
+    cargo = "TROOPS AND CREW" if ship.kind == "troopship" else ship.cargo
+    back = f" IN WITH {ship.came_with} LAST TIME." if ship.came_with else ""
+    return f"{ship.name}, {ship.description}, {ship.tons:,} TONS: {cargo}.{back}"
+
+
+def torpedo_line(ship: Ship) -> str:
+    if ship.kind == "troopship":
+        what = f"TORPEDO. {ship.name} IS SINKING WITH {ship.complement:,} ABOARD."
+    elif ship.cargo == BALLAST:
+        what = f"TORPEDO. {ship.name} GOES DOWN."
+    else:
+        what = f"TORPEDO. {ship.name} GOES DOWN WITH HER {ship.cargo}."
+    if ship.dead >= ship.complement:
+        return f"{what} LOST WITH ALL HANDS, {ship.complement:,} MEN."
+    if ship.dead == 0:
+        return f"{what} ALL {ship.complement:,} ARE PICKED UP."
+    return f"{what} {ship.dead:,} OF {ship.complement:,} ARE LOST."
 
 
 def wording(event: Event, game: Game) -> str:
     """One event as the Teletype types it."""
     where = square_name(event.square) if event.square >= 0 else ""
+    port = game.convoy.port
     if event.kind == "miss":
         return f"{where} MISS."
     if event.kind == "near":
@@ -276,46 +621,158 @@ def wording(event: Event, game: Game) -> str:
     if event.kind == "periscope":
         return f"PERISCOPE SIGHTED, ROW {event.row}."
     if event.kind == "torpedo":
-        ship = event.ship
-        return f"TORPEDO. {ship.name} GOES DOWN WITH HER {ship.cargo}."
+        return torpedo_line(event.ship)
     if event.kind == "away":
         return "THE U-BOAT DIVES AND SLIPS AWAY."
     if event.kind == "port":
-        return f"{PORT} IN {event.left} TURN{'S' if event.left != 1 else ''}."
+        return f"{port} IN {event.left} TURN{'S' if event.left != 1 else ''}."
     if event.kind == "all_sunk":
-        return f"THE LAST U-BOAT IS SUNK. THE CONVOY SAILS ON TO {PORT} UNHARMED."
+        return f"THE LAST U-BOAT IS SUNK. THE CONVOY SAILS ON TO {port} UNHARMED."
     if event.kind == "arrived":
-        return f"{PORT}. THE CONVOY IS IN."
+        return f"{port}. THE CONVOY IS IN."
     if event.kind == "lost":
         return "THE CONVOY IS LOST."
     return ""
 
+
+def loss_entry(loss: Loss) -> str:
+    """One entry of the record, as the loss lists wrote them."""
+    sea = "ARCTIC OCEAN" if loss.arctic else "NORTH ATLANTIC"
+    if loss.ship:
+        ship = loss.ship
+        cargo = {"TROOPS": "", BALLAST: " IN BALLAST."}.get(ship.cargo, f" CARGO {ship.cargo}.")
+        if ship.dead >= ship.complement:
+            people = f"COMPLEMENT {ship.complement:,} ({ship.dead:,} DEAD). LOST WITH ALL HANDS."
+        else:
+            people = (f"COMPLEMENT {ship.complement:,} ({ship.dead:,} DEAD AND "
+                      f"{ship.complement - ship.dead:,} SURVIVORS).")
+        return (f"{ship.description} {ship.name} ({ship.tons:,}T), CONVOY {loss.convoy}, "
+                f"SUNK BY U-BOAT, {sea}.{cargo} {people}")
+    boat = loss.u_boat
+    survivors = boat.crew - boat.dead
+    people = "ALL HANDS" if not survivors else f"{survivors} SURVIVORS"
+    return f"U-BOAT, TYPE {boat.type}, CONVOY {loss.convoy}. {boat.dead} DEAD, {people}."
+
+
+def totals(losses: list[Loss], lead: str = "THIS SESSION") -> str:
+    """'THIS SESSION: 2 SHIPS LOST, 57 LIVES. 3 U-BOATS SUNK, 132 LIVES.'"""
+    ships = [loss.ship for loss in losses if loss.ship]
+    boats = [loss.u_boat for loss in losses if loss.u_boat]
+    if not ships and not boats:
+        return ""
+    return (f"{lead}: {len(ships)} SHIP{'S' if len(ships) != 1 else ''} LOST, "
+            f"{sum(s.dead for s in ships):,} LIVES. {len(boats)} U-BOAT"
+            f"{'S' if len(boats) != 1 else ''} SUNK, {sum(b.dead for b in boats):,} LIVES.")
+
+
+def roll(losses: list[Loss]) -> list[tuple[str, str]]:
+    """The session's record as (date, entry) rows: ships lost, U-boats
+    sunk, and the totals. Empty if nothing was lost on either side."""
+    ships = [loss for loss in losses if loss.ship]
+    boats = [loss for loss in losses if loss.u_boat]
+    rows: list[tuple[str, str]] = []
+    if ships:
+        rows.append(("", "SHIPS LOST THIS SESSION"))
+        rows += [(month_day(loss.day, pad=True), loss_entry(loss)) for loss in ships]
+    if boats:
+        if rows:
+            rows.append(("", ""))
+        rows.append(("", "U-BOATS SUNK THIS SESSION"))
+        rows += [(month_day(loss.day, pad=True), loss_entry(loss)) for loss in boats]
+    if rows:
+        rows.append(("", ""))
+        rows.append(("", totals(losses)))
+        if ships:
+            rows.append(("", "THEY HAVE NO GRAVE BUT THE SEA."))
+    return rows
+
+
+# ── The program ─────────────────────────────────────────────────────────────
 
 class WolfpackProgram(Program):
     key = "U"
     title = "WOLFPACK: ESCORT THE CONVOY"
 
     def run(self, tty: Teletype) -> None:
+        session = Session(random.Random())
         while True:
-            if not self.play_one(tty, random.Random()):
+            if not self.play_one(tty, session):
                 return
-            if not play_again(tty, self.settings.get("idle_timeout", 300)):
+            if session.war_over:
+                tty.newline()
+                tty.paragraph("MAY 8 1945. THE WAR IN EUROPE IS OVER. THE CONVOYS SAIL ON, "
+                              "LIT UP AT NIGHT, AND NO ONE IS WAITING FOR THEM.")
+                self.print_record(tty, session)
+                return
+            answer = tty.read_line("PLAY AGAIN? Y OR N: ",
+                                   timeout=self.settings.get("idle_timeout", 300))
+            if answer is None:
+                return                      # walked away: no record typed to an empty room
+            if not answer.startswith("Y"):
+                self.print_record(tty, session)
                 return
 
-    def play_one(self, tty: Teletype, rng: random.Random) -> bool:
-        """One game. False if the visitor walked away."""
-        timeout = self.settings.get("idle_timeout", 300)
-        game = Game(rng, int(self.settings.get("u_boats", 2)), int(self.settings.get("turns", TURNS)))
-        read = reader(getattr(tty.rx, "variant", "us"))
-        count = {1: "A U-BOAT IS", 2: "2 U-BOATS ARE"}[len(game.boats)]
+    def print_record(self, tty: Teletype, session: Session) -> None:
+        """The session's whole record, between tear lines, to take home:
+        the signals (report), then the losses on both sides (roll). Not
+        printed if no convoy got in and nothing was lost."""
+        if not session.got_in and not session.losses:
+            return
+        rows: list[tuple[str, str]] = []
+        if self.settings.get("report", True) and session.signals:
+            rows.append(("", "SIGNALS TO ADMIRALTY"))
+            rows += [(month_day(day, pad=True), text) for day, text in session.signals]
+        losses = roll(session.losses) if self.settings.get("roll", True) else []
+        if rows and losses:
+            rows.append(("", ""))
+        rows += losses
+        if not rows:
+            return
+        from ..text import stamp
         tty.newline()
-        tty.paragraph(f"WOLFPACK. CONVOY {game.convoy} IS {game.turns} TURNS FROM {PORT}, AND "
-                      f"{count} WAITING. YOU COMMAND THE ESCORT. THE CONVOY: "
-                      + ", ".join(f"{s.name} ({s.cargo})" for s in game.ships) + ".")
-        tty.paragraph("FIRE AT A SQUARE, E.G. B4. ASDIC CONTACT MEANS A U-BOAT IS IN A SQUARE "
-                      "NEXT TO YOUR SHOT. ? SHOWS YOUR SHOTS. A BLANK LINE GIVES UP.")
-        for line in chart(game):
-            tty.line(line)
+        tty.tear_top()
+        tty.paragraph("RECORD OF THE ESCORT")
+        if session.began and session.ended:
+            tty.paragraph(f"{month_day(session.began)} TO {month_day(session.ended)}, "
+                          f"{session.games} CONVOY{'S' if session.games != 1 else ''}")
+        tty.newline()
+        for when, entry in rows:
+            if when:
+                tty.paragraph(f"{when}  {entry}", "", " " * (len(when) + 2))
+            elif entry:
+                tty.paragraph(entry)
+            else:
+                tty.newline()
+        tty.newline()
+        tty.line(f"{stamp()}  {self.config['station']['name']}")
+        tty.tear(self.settings.get("feed_lines", 6))
+        tty.ring("done")
+
+    def play_one(self, tty: Teletype, session: Session) -> bool:
+        """One convoy. False if the visitor walked away."""
+        timeout = self.settings.get("idle_timeout", 300)
+        convoy = next_convoy(session)
+        game = Game(session.rng, int(self.settings.get("u_boats", 2)), convoy,
+                    turns=int(self.settings.get("turns", 0)))
+        first = session.games == 0
+        session.games += 1
+        read = reader(getattr(tty.rx, "variant", "us"))
+        tty.newline()
+        tty.paragraph(f"{'WOLFPACK. ' if first else ''}{month_day(convoy.sailed)}. CONVOY "
+                      f"{convoy.name}, {convoy.origin} TO {convoy.port} AT {convoy.route.knots} "
+                      f"KNOTS: {convoy.port} IN {game.turns} TURNS. YOUR ESCORT GUARDS THREE OF "
+                      "ITS SHIPS:")
+        for ship in convoy.ships:
+            tty.paragraph(ship_line(ship), "  ", "    ")
+        count = {1: "ONE U-BOAT IS", 2: "TWO U-BOATS ARE", 3: "A WOLFPACK OF THREE IS"}
+        weather = ("GALE. HEAVY SEAS MAKE ASDIC UNRELIABLE." if game.gale else
+                   "FAIR." if not convoy.route.arctic else "COLD AND CLEAR.")
+        tty.paragraph(f"{count[len(game.boats)]} WAITING. WEATHER: {weather}")
+        if first:
+            tty.paragraph("FIRE AT A SQUARE, A1 TO H8. ASDIC CONTACT MEANS A U-BOAT IS IN A "
+                          "SQUARE NEXT TO YOUR SHOT. M PRINTS YOUR SHOTS. A BLANK LINE GIVES UP.")
+            for line in chart(game):
+                tty.line(line)
         while not game.over:
             answer = tty.read_line("FIRE AT: ", timeout=timeout)
             if answer is None:
@@ -323,14 +780,14 @@ class WolfpackProgram(Program):
                 return False
             if not answer.strip():
                 tty.line("THE ESCORT TURNS FOR HOME.")
-                return True
-            if answer.strip() == "?":
+                break
+            if answer.strip().upper() in ("M", "MAP", "?"):
                 for line in chart(game):
                     tty.line(line)
                 continue
             square = read(answer)
             if square is None:
-                tty.line("A SQUARE FROM A1 TO F6, PLEASE.")
+                tty.line("A SQUARE FROM A1 TO H8, PLEASE. M PRINTS YOUR SHOTS.")
                 continue
             if square in game.fired:
                 tty.line(f"ALREADY FIRED AT {square_name(square)}.")
@@ -341,25 +798,28 @@ class WolfpackProgram(Program):
                 elif event.kind == "torpedo":
                     tty.ring("alarm")
                 tty.paragraph(wording(event, game))
-        self.ending(tty, game)
+        self.record(session, game)
+        session.next_sailing(convoy)
+        self.ending(tty, session, game)
         return True
 
-    def ending(self, tty: Teletype, game: Game) -> None:
+    @staticmethod
+    def record(session: Session, game: Game) -> None:
+        session.losses += game.losses
+        session.signals.append(game.signal())
+        session.names_used |= {s.name for s in game.ships if s.sunk}
+        if game.over and game.ships_left():   # the convoy got in: her ships may sail again
+            session.got_in += 1
+            for ship in game.ships_left():
+                ship.came_with = game.convoy.name
+                session.arrived.append((ship, game.convoy.port))
+
+    def ending(self, tty: Teletype, session: Session, game: Game) -> None:
+        """The grade, and the running count; the signal waits for the record."""
         tty.newline()
-        if not game.ships_left():
-            tty.line(f"CONVOY LOST. U-BOATS SUNK {len(game.boats) - len(game.afloat())} "
-                     f"OF {len(game.boats)}, IN {game.shots} SHOTS.")
-            return
-        if len(game.ships_left()) >= 2:
+        if game.over and len(game.ships_left()) >= 2:
             tty.ring("win")
-        if not self.settings.get("report", True):
-            tty.line(game.grade())
-            return
-        from ..text import stamp
-        tty.tear_top()
-        for line in game.report():
-            tty.paragraph(line)
-        tty.newline()
-        tty.line(f"{stamp()}  {self.config['station']['name']}")
-        tty.tear(self.settings.get("feed_lines", 6))
-        tty.ring("done")
+        tty.line(game.grade() if game.over else "THE CONVOY SAILS ON WITHOUT YOU.")
+        so_far = totals(session.losses, "SO FAR")
+        if so_far and self.settings.get("roll", True):
+            tty.paragraph(so_far)

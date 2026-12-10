@@ -20,7 +20,7 @@ CHOICES = {
     "telegram.web": ("off", "code", "open", True, False),   # true and false: from 0.9.0
     "telegram.style": ("classic", "plain"),
     "tictactoe.skill": ("easy", "fair", "perfect"),
-    "wolfpack.u_boats": (1, 2),
+    "wolfpack.u_boats": (1, 2, 3),
     "telegram.service": ("", "DL", "NL", "LT"),
     "telegram.sheet": ("auto", "half", "full", "off"),
 }

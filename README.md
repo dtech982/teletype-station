@@ -8,7 +8,7 @@ result: a short introduction to the machine, wire news, a weather report, a tele
 as character art, a game
 (hangman, the machine guessing a number they think of, tick-tack-toe, a week
 on the 1929 stock market, a newspaper front page made from five words
-they give, or a convoy to escort past U-boats), their name as a
+they give, or wartime convoys to escort past U-boats), their name as a
 block-letter banner to tear off and keep, or their name in Baudot code with an
 explanation of how the machine sends it. Everything
 runs in an on-screen simulator, so the software can be developed and
@@ -466,40 +466,106 @@ AN ECONOMIST SAYS STOCKS ARE AT 'A PERMANENTLY HIGH PLATEAU.'
 
 ## Wolfpack
 
-Under GAMES. The visitor commands the escort of a convoy of three merchant
-ships bound for Liverpool, through a pack of U-boats hidden on a 6 by 6
-grid (columns A to F, rows 1 to 6). Each U-boat is two squares long, and
-they never touch, not even corner to corner. Each turn is one shot:
+Under GAMES. The visitor commands an escort guarding three ships of a
+wartime convoy, through U-boats hidden on an 8 by 8 grid (columns A to H,
+rows 1 to 8): one three squares long and the others two, never touching,
+not even corner to corner. Each turn is one shot:
 
 ```
+OCT 12 1942. CONVOY HX 212, NEW YORK TO LIVERPOOL AT 9 KNOTS: LIVERPOOL IN
+20 TURNS. YOUR ESCORT GUARDS THREE OF ITS SHIPS:
+  ARDMORE, STEAM MERCHANT, 5,412 TONS: WHEAT.
+  SILAS WHITCOMB, LIBERTY SHIP, 7,176 TONS: STEEL.
+  SILVER FERN, MOTOR TANKER, 8,102 TONS: FUEL OIL.
+TWO U-BOATS ARE WAITING. WEATHER: GALE. HEAVY SEAS MAKE ASDIC UNRELIABLE.
 FIRE AT: D4
 D4 MISS. ASDIC CONTACT.
 PERISCOPE SIGHTED, ROW 5.
 FIRE AT: D5
 D5 HIT. U-BOAT DAMAGED.
-LIVERPOOL IN 3 TURNS.
 ```
 
 - ASDIC CONTACT (the Royal Navy's sonar): a U-boat is in a square next to
-  the shot, corners included.
+  the shot, corners included. In a gale, heavy seas make ASDIC miss about
+  half the contacts, so a plain MISS proves less.
 - Each U-boat has a hidden clock. When it runs out, the U-boat torpedoes a
-  ship (the bell rings twice, `[bell] alarm`), then dives and slips away
-  to a new hiding place: what was learned about it is lost. A turn before,
-  a lookout sights its periscope and the bell rings once, so the visitor
-  can go for it. A hit puts a U-boat off its attack for a few turns.
-- The game ends when the U-boats are sunk, when the convoy reaches port
-  (`turns`, 16 shots), or when every ship is lost. A convoy that gets in
-  earns a signal to the Admiralty, between tear lines: the U-boats sunk,
-  the shots fired, the ships and cargoes that arrived and those lost, and
-  CONVOY INTACT, CONVOY ARRIVES or HEAVY LOSSES (`report = false` for just
-  the last line).
-- Keys are forgiven: on a Teletype keyboard Q W E R T Y are the figures 1
-  to 6, so BR is read as B4, and a keyboard left in FIGS sends ?4 for B4,
-  read as B4 too. Row first (4B) works. `?` prints the shots so far (X a
-  hit, - a miss); a blank line gives up.
-- `u_boats = 1` makes an easier game. The clocks were tuned by playing
-  thousands of games with a bot that shoots like a visitor: with two
-  U-boats, about four games in five end with two or three ships saved.
+  ship (the bell rings twice, `[bell] alarm`), the machine says how many of
+  her people are lost, and the U-boat dives and slips away to a new hiding
+  place: what was learned about it is lost. A turn before, a lookout sights
+  its periscope and the bell rings once. A hit puts a U-boat off its attack.
+- `M` (or `?`) prints the shots so far: X a hit, O an ASDIC contact, - a
+  miss. A blank line gives up.
+- Keys are forgiven: on a Teletype keyboard Q W E R T Y U I are the figures
+  1 to 8, so BR is read as B4, and a keyboard left in FIGS sends ?4 for B4,
+  read as B4 too. Row first (4B) works.
+
+**The convoys.** A session (one visitor, from the first game until they
+leave) starts on a random date between August 1941 and December 1944. As
+escort groups did, the escort takes each convoy home from where the last
+one arrived, a few days later: west from Liverpool with an ON or ONS convoy
+(to Halifax, or New York from September 1942), back east with an HX or SC,
+now and then north to Russia with a PQ or JW convoy (one more U-boat, and
+cold water) and back with a QP or RA, or across with an AT troop convoy.
+The series and their numbers follow the real ones for the date. The
+convoy's speed sets the turns: a slow SC convoy is 23 turns under attack, a
+fast troop convoy 16. Should a session reach May 8 1945, the war ends.
+
+**The ships.** Steam merchants, motor tankers, Liberty ships (from 1942),
+Victory ships (from mid-1944) and troopships, with cargo for the route:
+food, steel and oil to Britain, tanks and aircraft to Russia, and coal or
+nothing at all ("in ballast") going west. Losing a troopship makes any
+convoy HEAVY LOSSES. A ship that is sunk is never seen again in the
+session; one that arrives may sail again from where it arrived ("IN WITH
+HX 212 LAST TIME"). The ship names are made up.
+
+**The record.** After each game the result and one line of losses so far
+(`SO FAR: 2 SHIPS LOST, 57 LIVES. 3 U-BOATS SUNK, 132 LIVES.`). When the
+visitor answers N to PLAY AGAIN, or the war ends, the record prints once,
+between tear lines, to take home: a signal to the Admiralty for each
+convoy, then the ships lost the way the official loss lists (*British
+Vessels Lost at Sea 1939-45*) wrote them, then the U-boats sunk, a line
+each. A visitor who simply walks away gets none: no record is typed to an
+empty room, nor to a session where no convoy got in and nothing was lost.
+
+```
+RECORD OF THE ESCORT
+OCT 12 1942 TO NOV 9 1942, 2 CONVOYS
+
+SIGNALS TO ADMIRALTY
+OCT 26 1942  CONVOY HX 212 ARRIVED LIVERPOOL, 2 OF 3 SHIPS. U-BOATS SUNK
+             1 OF 2, 14 SHOTS. CONVOY ARRIVES. WELL DONE.
+NOV  9 1942  CONVOY ON 144 ARRIVED NEW YORK, 3 OF 3 SHIPS. U-BOATS SUNK
+             1 OF 2, 11 SHOTS. CONVOY INTACT. COMMENDATION.
+
+SHIPS LOST THIS SESSION
+OCT 14 1942  STEAM MERCHANT ARDMORE (5,412T), CONVOY HX 212, SUNK BY
+             U-BOAT, NORTH ATLANTIC. CARGO WHEAT. COMPLEMENT 47 (31 DEAD
+             AND 16 SURVIVORS).
+
+U-BOATS SUNK THIS SESSION
+OCT 23 1942  U-BOAT, TYPE VIIC, CONVOY HX 212. 42 DEAD, 6 SURVIVORS.
+NOV  4 1942  U-BOAT, TYPE IXC, CONVOY ON 144. 52 DEAD, ALL HANDS.
+
+THIS SESSION: 1 SHIP LOST, 31 LIVES. 2 U-BOATS SUNK, 94 LIVES.
+THEY HAVE NO GRAVE BUT THE SEA.
+
+WED DEC 9 2026 11:53 PM  TELETYPE STATION
+```
+
+Crews and losses are randomized in realistic ranges for each type (a
+Liberty ship about 60 with her Navy gunners, a troopship thousands;
+tankers burned, and Arctic water killed in minutes). The merchant ships get
+the full entry; U-boats are recorded by type, not by number: every number
+was a real boat with a real crew. The last line echoes the Tower Hill
+Memorial in London, to merchant seamen lost at sea. `report = false` leaves
+the signals out of the record; `roll = false` leaves out the losses and the
+running line.
+
+**Balance.** `u_boats` is 1 (easier), 2 (the default) or 3 (a whole
+wolfpack). The clocks were tuned by playing thousands of games with a bot
+that shoots like a visitor: with two U-boats, about four games in five end
+with two or three ships saved. `turns` sets the turns to port for every
+convoy (0, the default: by its speed).
 
 ## Make the front page
 
