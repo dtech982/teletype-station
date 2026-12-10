@@ -45,8 +45,7 @@ DEFAULTS: dict = {
         "menu": [
             "about",
             {"key": "N", "title": "NEWS AND WEATHER", "programs": ["news", "weather"]},
-            "telegram",
-            "telex",
+            {"key": "M", "title": "SEND A MESSAGE", "programs": ["telegram", "telex"]},
             {"key": "P", "title": "PRINT SOMETHING TO TAKE HOME",
              "programs": ["photo", "banner", "baudot"]},
             {"key": "G", "title": "GAMES", "programs": ["hangman", "guess", "tictactoe",
@@ -123,6 +122,9 @@ DEFAULTS: dict = {
         "latitude": 37.3382,
         "longitude": -121.8863,
         "periods": 3,
+        "ask_other": True,        # ask for the station's town or another US town; false: the station's, at once
+        "other_periods": 2,       # forecast periods for a visitor's town (fewer, to save paper)
+        "idle_timeout": 120,      # seconds to wait for a visitor's town
         "timeout": 10,
         "user_agent": "ttystation/0.1 (set a contact email here)",
     },
@@ -297,6 +299,68 @@ def _with_new_programs(raw: dict) -> list[str]:
     return added
 
 
+MESSAGE_MENU = {"key": "M", "title": "SEND A MESSAGE", "programs": ["telegram", "telex"]}
+
+
+def _message_menu(raw: dict) -> bool:
+    """Once: put SEND A TELEGRAM and SEND A TELEX together in a SEND A
+    MESSAGE submenu, in a menu of the station's own where the telegram is
+    still on the main menu (in memory). Recorded in station.programs_added
+    as "telex", so a menu rearranged afterwards stays as it is."""
+    station = raw.get("station")
+    if not isinstance(station, dict) or not isinstance(station.get("menu"), list):
+        return False
+    done = station.get("programs_added") if isinstance(station.get("programs_added"), list) else []
+    menu = station["menu"]
+    if "telex" in done or "telegram" not in menu or any(
+            isinstance(e, dict) and {"telegram", "telex"} & set(e.get("programs") or []) for e in menu):
+        return False
+    from .programs import REGISTRY
+    keys = {str(e.get("key", "")).upper()[:1] for e in menu if isinstance(e, dict)}
+    keys |= {REGISTRY[e].key for e in menu if isinstance(e, str) and e in REGISTRY
+             and e not in ("telegram", "telex")}
+    if MESSAGE_MENU["key"] in keys:
+        return False
+    at = menu.index("telegram")
+    station["menu"] = [e for e in menu[:at] if e != "telex"] + [copy.deepcopy(MESSAGE_MENU)] + \
+        [e for e in menu[at + 1:] if e != "telex"]
+    station["programs_added"] = [*done, "telex"]
+    return True
+
+
+def _note_message_menu(path: Path, station: dict) -> None:
+    """Write the SEND A MESSAGE submenu into config.toml: in place of the
+    telegram's line when the menu is one entry a line (as setup writes it),
+    keeping the rest of the layout and its comments; else the whole menu."""
+    import tomllib
+    from .calibration import toml_value
+    from .tomledit import _value_end, update_toml
+    try:
+        text = path.read_text()
+        lines = text.splitlines()
+        at = next((i for i, line in enumerate(lines) if re.match(r"\s*menu\s*=\s*\[", line)), None)
+        last = _value_end(lines, at, lines[at]) if at is not None else None
+        if at is not None and last > at:
+            kept = lines[:at + 1]
+            for line in lines[at + 1:last + 1]:
+                entry = re.match(r'^(\s*)"(telegram|telex)"\s*(,?)(\s*#.*)?$', line)
+                if entry and entry.group(2) == "telegram":
+                    kept.append(f"{entry.group(1)}{toml_value(MESSAGE_MENU)}{entry.group(3)}")
+                elif not entry:
+                    kept.append(line)
+            lines = kept + lines[last + 1:]
+            text = "\n".join(lines) + "\n"
+        if tomllib.loads(text).get("station", {}).get("menu") != station["menu"]:
+            text = update_toml(path.read_text(), {("station", "menu"): station["menu"]})
+        done = list(tomllib.loads(text).get("station", {}).get("programs_added") or [])
+        text = update_toml(text, {("station", "programs_added"): [*done, "telex"]})
+        if tomllib.loads(text)["station"]["menu"] == station["menu"]:
+            path.write_text(text)
+            log.info("the telegram and telex are now together under SEND A MESSAGE")
+    except (OSError, ValueError) as exc:
+        log.warning("could not write the SEND A MESSAGE menu to %s: %s", path, exc)
+
+
 def _note_new_programs(path: Path, added: list[str]) -> None:
     """Write the added programs into config.toml, on the lines that list
     programs with their companion, keeping the file's layout and comments;
@@ -354,6 +418,8 @@ def load_config(path: str | None = None, fallback: bool = True) -> tuple[dict, P
             added = _with_new_programs(raw)
             if added:
                 _note_new_programs(found, added)
+            if _message_menu(raw):
+                _note_message_menu(found, raw["station"])
             config = _merge(DEFAULTS, _checked(raw, found, problems))
             break
         if candidate == path and path:
@@ -367,9 +433,10 @@ def load_config(path: str | None = None, fallback: bool = True) -> tuple[dict, P
         folder = Path(config["station"][key])
         if not folder.is_absolute():
             config["station"][key] = str(base / folder)
-    # A station on the telex network has the TELEX menu, whatever its program list says.
+    # SEND A TELEX is on the menu while telex is on (the default), whatever the
+    # program list says; before the station joins the network it explains telex.
     telex = config["telex"]
-    if telex["enabled"] and telex["number"] and "telex" not in config["station"]["programs"]:
+    if telex["enabled"] and "telex" not in config["station"]["programs"]:
         config["station"]["programs"] = [*config["station"]["programs"], "telex"]
     for key in ("directory_file", "received_file"):
         file = Path(config["telex"][key])

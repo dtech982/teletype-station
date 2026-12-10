@@ -48,13 +48,14 @@ class SetupAbort(Exception):
     """Setup cannot continue until something is fixed."""
 
 
-def geocode(name: str) -> list[dict]:
+def geocode(name: str, count: int = 5) -> list[dict]:
     """Places matching a town name, via the free Open-Meteo lookup (no key)."""
     from .net import fetch
-    query = urllib.parse.urlencode({"name": name, "count": 5, "language": "en", "format": "json"})
+    query = urllib.parse.urlencode({"name": name, "count": count, "language": "en", "format": "json"})
     data = json.loads(fetch(f"https://geocoding-api.open-meteo.com/v1/search?{query}", 8, "ttystation-setup"))
     return [{"name": r["name"], "region": r.get("admin1", ""), "country": r.get("country_code", ""),
-             "latitude": round(r["latitude"], 4), "longitude": round(r["longitude"], 4)}
+             "latitude": round(r["latitude"], 4), "longitude": round(r["longitude"], 4),
+             "kind": r.get("feature_code", "")}   # PPL... a town; AIRP an airport, and so on
             for r in data.get("results") or []]
 
 

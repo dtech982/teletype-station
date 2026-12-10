@@ -38,7 +38,7 @@ GUIDE = [  # paragraphs; lines starting with two spaces print as they are
 
 class TelexProgram(Program):
     key = "X"
-    title = "TELEX"
+    title = "SEND A TELEX"
 
     @property
     def client(self):
@@ -50,8 +50,9 @@ class TelexProgram(Program):
 
     def run(self, tty: Teletype) -> None:
         if self.client is None:
-            tty.paragraph("THIS STATION IS NOT ON THE TELEX NETWORK YET. ITS OPERATOR CAN "
-                          "JOIN IT FROM THE COMPUTER.")
+            tty.paragraph("THIS STATION IS NOT ON THE TELEX NETWORK YET, SO NO TELEX CAN BE "
+                          "SENT FROM HERE. ITS OPERATOR CAN JOIN IT IN SETTINGS, OR ON THE "
+                          "COMPUTER WITH: TTYSTATION TELEX JOIN")
             answer = tty.read_line("H FOR HOW TELEX WORKS, OR CAR RET: ", timeout=TIMEOUT)
             if answer and answer.startswith("H"):
                 self.guide(tty)

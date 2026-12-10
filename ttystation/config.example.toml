@@ -31,15 +31,14 @@ operator_code = "" # opens SETTINGS, and installing an update, at the Teletype (
                     # Set here or with `ttystation setup` only; with none, both stay locked.
 # Programs that are switched on. Remove a name to hide it.
 programs = ["about", "news", "weather", "telegram", "photo", "hangman", "guess", "tictactoe", "ticker", "headline", "wolfpack", "banner", "baudot"]
-# TELEX joins the menu by itself once the station is on the telex network ([telex] below).
+# SEND A TELEX is on the menu while [telex] enabled is true (below), joined or not.
 # Main menu, in order: a program name, or a submenu { key, title, programs }.
 # A short main menu prints faster. A submenu left with one program shows that
 # program directly; programs not listed here go at the end of the main menu.
 menu = [
   "about",
   { key = "N", title = "NEWS AND WEATHER", programs = ["news", "weather"] },
-  "telegram",
-  "telex",
+  { key = "M", title = "SEND A MESSAGE", programs = ["telegram", "telex"] },
   { key = "P", title = "PRINT SOMETHING TO TAKE HOME", programs = ["photo", "banner", "baudot"] },
   { key = "G", title = "GAMES", programs = ["hangman", "guess", "tictactoe", "ticker", "headline", "wolfpack"] },
 ]
@@ -103,6 +102,9 @@ place = "SAN JOSE, CALIF."
 latitude = 37.3382
 longitude = -121.8863
 periods = 3
+ask_other = true        # ask for the station's town or another US town; false: the station's, at once
+other_periods = 2       # forecast periods for a visitor's town (fewer, to save paper)
+idle_timeout = 120      # seconds to wait for a visitor's town
 # The weather service asks for a contact in the User-Agent.
 user_agent = "ttystation/0.1 (you@example.com)"
 

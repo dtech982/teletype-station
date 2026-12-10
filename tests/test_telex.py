@@ -510,6 +510,7 @@ class TelexProgramTests(unittest.TestCase):
     def test_not_joined(self):
         out = self.run_program(["H"], joined=False)
         self.assertIn("NOT ON THE TELEX NETWORK YET", out)
+        self.assertIn("JOIN IT IN SETTINGS, OR ON THE COMPUTER", " ".join(out.split()))
         self.assertIn("HOW THE TELEX NETWORK WORKS", out)
 
 

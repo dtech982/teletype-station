@@ -22,7 +22,7 @@ FRI DEC 4 2026 1:41 AM
 
   A  ABOUT THIS MACHINE
   N  NEWS AND WEATHER
-  T  SEND A TELEGRAM
+  M  SEND A MESSAGE
   P  PRINT SOMETHING TO TAKE HOME
   G  GAMES
 TYPE A LETTER, THEN CAR RET.
@@ -40,7 +40,11 @@ SELECTION:
 ```
 
 Related programs share a submenu so the main menu prints quickly. The
-grouping is set by `station.menu` in the config.
+grouping is set by `station.menu` in the config. SEND A MESSAGE holds SEND A
+TELEGRAM (T) and SEND A TELEX (X); a station whose own menu still has the
+telegram on the main menu is moved to this, once, at its next start
+(recorded as `telex` in `station.programs_added`, so a menu rearranged
+afterwards stays as it is).
 
 When an update brings a new program, a station whose `config.toml` lists its
 own `programs` and `menu` (as setup writes it) gets it once, at the next
@@ -262,6 +266,31 @@ Every download is saved in `cache/`. If the wire is down, the visitor gets the
 last news received, dated with the time it arrived, as long as it is less than
 `news.saved_hours` (24) old. Weather is not saved, because an old forecast
 would be misleading.
+
+The weather first asks whether the visitor wants the station's own town
+(set it with WEATHER PLACE in settings): CAR RET or Y prints it, a town's
+name prints that town instead, and N asks which town. After each forecast
+it asks `ANOTHER TOWN? TYPE ITS NAME, OR CAR RET`, so a visitor can look up
+home:
+
+```
+WEATHER FOR SAN JOSE, CALIF.? Y, OR ANOTHER TOWN: SPRINGFIELD
+  1  SPRINGFIELD, MISSOURI
+  2  SPRINGFIELD, ILLINOIS
+  3  SPRINGFIELD, MASSACHUSETTS
+NUMBER, OR CAR RET: 2
+FORECAST FOR SPRINGFIELD, ILLINOIS
+```
+
+A state narrows it at once (`PORTLAND, OR`, `PORTLAND MAINE`), and a town
+with only one match needs no number; on a keyboard left in LTRS, Q W E R T
+count as 1 to 5. Visitors may ask for one town after another; a blank line
+or walking away (`weather.idle_timeout`, 2 minutes) ends the page with one
+tear line. Towns are found by the free Open-Meteo lookup, and the forecast
+is the National Weather Service's, so only US towns work. A visitor's town
+gets `other_periods` (2) forecast periods, to save paper, and never changes
+the station's town. `ask_other = false` prints the station's town only,
+without asking.
 
 `ttystation/config.example.toml` lists other tested feeds that can be swapped in, such
 as NASA or PBS NewsHour.
@@ -936,11 +965,14 @@ ttystation telex join --area 910 --name "MUSEUM OF FLIGHT" --place "SEATTLE, WAS
 Without `--area` it lists the codes and asks. Or join at the Teletype:
 SETTINGS, then TELEX, then JOIN THE NETWORK. Either way, the station saves its
 number, answerback (`--answerback` to choose your own) and a secret key to `[telex]` in
-`config.toml`, and TELEX appears on the menu (key X). The exchange stores only
+`config.toml`, and SEND A TELEX (under SEND A MESSAGE, key X) starts working.
+Before a station joins, SEND A TELEX is still on the menu: it says the
+station is not on the network yet and offers the printed guide to how telex
+works. To take it off the menu, switch telex off (SETTINGS, T, O). The exchange stores only
 a fingerprint of the key, so whoever holds `config.toml` is that station: keep
 it private, like the relay token.
 
-**At the Teletype**, TELEX offers:
+**At the Teletype**, SEND A TELEX offers:
 
 - **SEND A TELEX:** dial a number. The far answerback prints, then the visitor
   types the telex, line by line; CAR RET on an empty line sends it, and this

@@ -78,7 +78,8 @@ class SettingsTests(unittest.TestCase):
         return tomllib.loads(self.path.read_text())
 
     def keys(self):
-        return [e.key for e in self.station.entries]
+        """Every program on the menu, in submenus too (SEND A TELEX is under SEND A MESSAGE)."""
+        return [k for e in self.station.entries for k in [e.key, *(p.key for p in getattr(e, "items", []))]]
 
     def test_locked_without_a_code(self):
         self.make(["X"], text="").operator("SETTINGS")
@@ -273,7 +274,8 @@ class SettingsTests(unittest.TestCase):
             text = f'[station]\noperator_code = "tty1"\n[telex]\nurl = "{server.url}"\n'
             station = self.make(["TTY1", "T", "J", "910", "MUSEUM OF FLIGHT", "SEATTLE", "", ""],
                                 text=text, joined=False)
-            self.assertNotIn("X", self.keys())
+            self.assertIn("X", self.keys())                 # on the menu, explaining telex
+            self.assertNotIn("telex", self.services)
             station.operator("SETTINGS")
             telex = self.saved()["telex"]
             self.assertRegex(telex["number"], r"^910 \d{4}$")
@@ -308,7 +310,8 @@ class SettingsTests(unittest.TestCase):
             self.assertIn("TELEX SETTINGS  NOT ON THE NETWORK", out)  # and J offers a new number
             telex = self.saved()["telex"]
             self.assertEqual((telex["number"], telex["key"], telex["answerback"]), ("", "", ""))
-            self.assertNotIn("X", self.keys())
+            self.assertIn("X", self.keys())                 # still on the menu, now explaining
+            self.assertNotIn("telex", self.services)
             self.assertIsNone(station.mail)
             with self.assertRaises(TelexError):
                 me.whoami()

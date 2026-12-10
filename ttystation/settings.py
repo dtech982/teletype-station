@@ -338,7 +338,7 @@ class TelexSettings:
         so the station stops calling the exchange with it and can join again."""
         self.menu.save({("telex", "number"): "", ("telex", "key"): "", ("telex", "answerback"): ""})
         self.switch(False)
-        self.tty.line("THIS STATION IS OFF THE TELEX NETWORK. TELEX IS OFF THE MENU.")
+        self.tty.line("THIS STATION IS OFF THE TELEX NETWORK.")
 
     # Applying changes
 
@@ -371,7 +371,7 @@ class TelexSettings:
             station.mail = Mailroom(self.config, client, self.directory, received=self.received,
                                     held=self.held)
             station.add_lookup(station.mail)
-        station.set_program("telex", client is not None)
+        station.set_program("telex", bool(self.t["enabled"]))   # on the menu, joined or not
         own = self.config["station"]["answerback"]
         self.tty.answerback = own or (self.t["answerback"] if client else "") or \
             self.config["station"]["name"]
@@ -601,7 +601,8 @@ class TelexSettings:
         on = not self.t["enabled"]
         if on and not self.joined():
             self.menu.save({("telex", "enabled"): True})
-            self.tty.line("TELEX IS ON. JOIN THE NETWORK (J) TO USE IT.")
+            self.station.set_program("telex", True)
+            self.tty.paragraph("TELEX IS ON THE MENU. JOIN THE NETWORK (J) TO SEND AND RECEIVE.")
             return
         self.menu.save({("telex", "enabled"): on})
         self.switch(on)
