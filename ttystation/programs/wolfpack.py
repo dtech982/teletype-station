@@ -16,7 +16,10 @@ count); in a gale, heavy seas make ASDIC miss some contacts, so a plain
 MISS proves less. Each U-boat has a hidden clock: when it runs out it
 torpedoes a ship, then dives and slips away to a new hiding place, so what
 was learned about it is lost. One turn before, a lookout sights its
-periscope (the bell rings once). A hit puts a U-boat off its attack.
+periscope (the bell rings once). A hit puts a U-boat off its attack. When
+a ship goes down with men in the water, the visitor chooses: stop for
+survivors, saving most of them at the cost of a turn, or steam on, and the
+record says no attempt was made to pick them up.
 
 A session is a run of convoys in one stretch of the war. The escort sails
 each one home from where the last arrived, as escort groups did: west with
@@ -26,7 +29,8 @@ troop convoy from New York, as the date allows. The convoy's speed sets the turn
 attack. The ships are steam merchants, tankers, Liberty and Victory ships
 and troopships, each type in the years it sailed, with cargo for the route.
 A ship that is sunk is not seen again in the session; one that arrives may
-sail again from where it arrived.
+sail again from where it arrived. Each convoy is harder than the last, and
+one that loses all three ships ends the session.
 
 After each game a line gives the session's losses so far; when the
 visitor stops playing, the record prints once, between tear lines to take
@@ -50,6 +54,7 @@ program words them, so it can be played and tested without a Teletype.
 from __future__ import annotations
 
 import random
+from collections import deque
 from dataclasses import dataclass, field
 from datetime import date, timedelta
 
@@ -66,6 +71,13 @@ LENGTHS = (3, 2, 2)      # the U-boats' lengths, the first n of them
 START_CLOCKS = (12, 15, 18)
 RELOAD = 9
 HIT_DELAY = 4
+# Each convoy in a session is harder than the last: the clocks run a turn
+# shorter every second convoy, four at most, and from the seventh convoy
+# one more U-boat waits (three at most). A careful player loses a whole
+# convoy, which ends the session, after about eight.
+FASTER = 0.5             # turns off the clocks, per convoy before this one
+FASTEST = 4
+MORE_FROM = 6            # convoys before this one, for the extra U-boat
 GALE_HEARING = 0.5       # in a gale, the share of contacts ASDIC still reports
 
 # ── The war ─────────────────────────────────────────────────────────────────
@@ -202,6 +214,7 @@ class Ship:
     sunk: bool = False
     dead: int = 0
     came_with: str = ""       # the convoy she last arrived with, when she sails again
+    rescued: bool | None = None   # sunk: did the escort stop for survivors (None: none to save)
 
     @property
     def description(self) -> str:
@@ -249,6 +262,7 @@ class Session:
     arrived: list[tuple[Ship, str]] = field(default_factory=list)   # ship, and where
     signals: list[tuple[date, str]] = field(default_factory=list)   # one a convoy
     got_in: int = 0           # convoys that reached port
+    lost: bool = False        # the last convoy lost every ship: the session is over
 
     def __post_init__(self) -> None:
         span = (LAST_START - FIRST_SAILING).days
@@ -419,7 +433,7 @@ class Event:
 
 class Game:
     def __init__(self, rng: random.Random, u_boats: int = 2, convoy: Convoy | None = None,
-                 gale: bool | None = None, turns: int = 0):
+                 gale: bool | None = None, turns: int = 0, level: int = 0):
         self.rng = rng
         self.convoy = convoy or next_convoy(Session(rng))
         self.ships = self.convoy.ships
@@ -428,9 +442,12 @@ class Game:
         self.turns_left = self.turns
         self.fired: dict[int, str] = {}    # square: hit, near or miss, as reported
         self.boats: list[Boat] = []
-        count = max(1, min(len(LENGTHS), u_boats + (1 if self.convoy.route.arctic else 0)))
+        self.level = level                 # convoys escorted before this one, in the session
+        more = (1 if self.convoy.route.arctic else 0) + (1 if level >= MORE_FROM else 0)
+        count = max(1, min(len(LENGTHS), u_boats + more))
+        self.faster = min(FASTEST, int(FASTER * level))
         for length, clock in zip(LENGTHS[:count], START_CLOCKS):
-            boat = Boat(self.hiding_place(length), clock)
+            boat = Boat(self.hiding_place(length), clock - self.faster)
             boat.type, boat.crew = (("VIIC", rng.randint(44, 52)) if rng.random() < 0.75
                                     else ("IXC", rng.randint(48, 56)))
             self.boats.append(boat)
@@ -494,7 +511,25 @@ class Game:
         if not self.afloat():
             self.over = True
             return events + [Event("all_sunk")]
+        return events + self.tick()
 
+    def stand_by(self, ship: Ship) -> list[Event]:
+        """Stop for a torpedoed ship's survivors: most of those who would
+        have died are picked up, but a turn passes without a shot, and the
+        U-boats' clocks run on. The turn's events."""
+        assert ship.sunk and ship.rescued is None
+        ship.rescued = True
+        left = self.rng.uniform(0.45, 0.75) if self.convoy.route.arctic else self.rng.uniform(0.15, 0.45)
+        ship.dead = round(ship.dead * left)
+        return [] if self.over else self.tick()
+
+    def steam_on(self, ship: Ship) -> None:
+        assert ship.sunk and ship.rescued is None
+        ship.rescued = False
+
+    def tick(self) -> list[Event]:
+        """The rest of a turn: the U-boats' clocks, and the way to port."""
+        events: list[Event] = []
         for boat in self.afloat():
             boat.clock -= 1
             if boat.clock <= 0:
@@ -505,7 +540,7 @@ class Game:
                     self.over = True
                     return events + [Event("lost")]
                 boat.squares, boat.hits = self.hiding_place(len(boat.squares), boat), set()
-                boat.clock = RELOAD
+                boat.clock = max(4, RELOAD - self.faster)
                 events.append(Event("away"))
             elif boat.clock == 1:
                 unhit = [s for s in boat.squares if s not in boat.hits] or list(boat.squares)
@@ -520,14 +555,15 @@ class Game:
         return events
 
     def sink(self, ship: Ship) -> None:
-        """A ship torpedoed: how many of her people are lost."""
+        """A ship torpedoed: how many of her people are lost if the escort
+        steams on (stand_by saves most of them)."""
         rng = self.rng
         if ship.kind == "troopship":
             share = rng.uniform(0.05, 0.35)
         elif rng.random() < {"tanker": 0.25, "merchant": 0.1}.get(ship.kind, 0.08):
             share = 1.0                                   # lost with all hands
         else:
-            share = rng.uniform(*{"tanker": (0.2, 0.9)}.get(ship.kind, (0.0, 0.6)))
+            share = rng.uniform(*{"tanker": (0.2, 0.9)}.get(ship.kind, (0.1, 0.6)))
         if self.gale and share < 1:
             share = min(0.95, share + 0.15)
         if self.convoy.route.arctic and share < 1:
@@ -595,7 +631,14 @@ def ship_line(ship: Ship) -> str:
     return f"{ship.name}, {ship.description}, {ship.tons:,} TONS: {aboard}{back}"
 
 
+def plural(count: int, word: str, many: str = "") -> str:
+    """'1 SURVIVOR', '6 SURVIVORS', '1 LIFE', '57 LIVES'."""
+    return f"{count:,} {word if count == 1 else many or word + 'S'}"
+
+
 def torpedo_line(ship: Ship) -> str:
+    """A ship hit. Unless she is lost with all hands, there are men in the
+    water, and the escort must choose (rescue_line says what came of it)."""
     if ship.kind == "troopship":
         what = f"TORPEDO. {ship.name} IS SINKING WITH {ship.complement:,} ABOARD."
     elif ship.cargo == BALLAST:
@@ -604,9 +647,24 @@ def torpedo_line(ship: Ship) -> str:
         what = f"TORPEDO. {ship.name} GOES DOWN WITH HER {ship.cargo}."
     if ship.dead >= ship.complement:
         return f"{what} LOST WITH ALL HANDS, {ship.complement:,} MEN."
+    return f"{what} MEN IN THE WATER."
+
+
+def needs_rescue(ship: Ship) -> bool:
+    return ship.sunk and ship.rescued is None and ship.dead < ship.complement
+
+
+def lost_of(ship: Ship) -> str:
     if ship.dead == 0:
-        return f"{what} ALL {ship.complement:,} ARE PICKED UP."
-    return f"{what} {ship.dead:,} OF {ship.complement:,} ARE LOST."
+        return f"ALL {ship.complement:,} ARE SAVED."
+    verb = "IS" if ship.dead == 1 else "ARE"
+    return f"{ship.dead:,} OF {ship.complement:,} {verb} LOST."
+
+
+def rescue_line(ship: Ship, picked_up: int) -> str:
+    if ship.rescued:
+        return f"THE ESCORT STOPS AND PICKS UP {picked_up:,}. {lost_of(ship)}"
+    return f"THE ESCORT STEAMS ON. {lost_of(ship)}"
 
 
 def wording(event: Event, game: Game) -> str:
@@ -649,12 +707,14 @@ def loss_entry(loss: Loss) -> str:
             people = f"COMPLEMENT {ship.complement:,} ({ship.dead:,} DEAD). LOST WITH ALL HANDS."
         else:
             people = (f"COMPLEMENT {ship.complement:,} ({ship.dead:,} DEAD AND "
-                      f"{ship.complement - ship.dead:,} SURVIVORS).")
+                      f"{plural(ship.complement - ship.dead, 'SURVIVOR')}).")
+        rescue = {True: " SURVIVORS PICKED UP BY THE ESCORT.",
+                  False: " NO ATTEMPT WAS MADE TO PICK UP SURVIVORS."}.get(ship.rescued, "")
         return (f"{ship.description} {ship.name} ({ship.tons:,}T), CONVOY {loss.convoy}, "
-                f"SUNK BY U-BOAT, {sea}.{cargo} {people}")
+                f"SUNK BY U-BOAT, {sea}.{cargo} {people}{rescue}")
     boat = loss.u_boat
     survivors = boat.crew - boat.dead
-    people = "ALL HANDS" if not survivors else f"{survivors} SURVIVORS"
+    people = "ALL HANDS" if not survivors else plural(survivors, "SURVIVOR")
     return f"U-BOAT, TYPE {boat.type}, CONVOY {loss.convoy}. {boat.dead} DEAD, {people}."
 
 
@@ -664,9 +724,10 @@ def totals(losses: list[Loss], lead: str = "THIS SESSION") -> str:
     boats = [loss.u_boat for loss in losses if loss.u_boat]
     if not ships and not boats:
         return ""
-    return (f"{lead}: {len(ships)} SHIP{'S' if len(ships) != 1 else ''} LOST, "
-            f"{sum(s.dead for s in ships):,} LIVES. {len(boats)} U-BOAT"
-            f"{'S' if len(boats) != 1 else ''} SUNK, {sum(b.dead for b in boats):,} LIVES.")
+    return (f"{lead}: {plural(len(ships), 'SHIP')} LOST, "
+            f"{plural(sum(s.dead for s in ships), 'LIFE', 'LIVES')}. "
+            f"{plural(len(boats), 'U-BOAT')} SUNK, "
+            f"{plural(sum(b.dead for b in boats), 'LIFE', 'LIVES')}.")
 
 
 def roll(losses: list[Loss]) -> list[tuple[str, str]]:
@@ -702,13 +763,17 @@ class WolfpackProgram(Program):
         while True:
             if not self.play_one(tty, session):
                 return
+            if session.lost:
+                tty.paragraph("THE ADMIRALTY RELIEVES YOU OF COMMAND.")
+                self.print_record(tty, session)
+                return
             if session.war_over:
                 tty.newline()
                 tty.paragraph("MAY 8 1945. THE WAR IN EUROPE IS OVER. THE CONVOYS SAIL ON, "
                               "LIT UP AT NIGHT, AND NO ONE IS WAITING FOR THEM.")
                 self.print_record(tty, session)
                 return
-            answer = tty.read_line("PLAY AGAIN? Y OR N: ",
+            answer = tty.read_line("CONTINUE? Y OR N: ",
                                    timeout=self.settings.get("idle_timeout", 300))
             if answer is None:
                 return                      # walked away: no record typed to an empty room
@@ -757,7 +822,7 @@ class WolfpackProgram(Program):
         timeout = self.settings.get("idle_timeout", 300)
         convoy = next_convoy(session)
         game = Game(session.rng, int(self.settings.get("u_boats", 2)), convoy,
-                    turns=int(self.settings.get("turns", 0)))
+                    turns=int(self.settings.get("turns", 0)), level=session.games)
         first = session.games == 0
         session.games += 1
         read = reader(getattr(tty.rx, "variant", "us"))
@@ -774,7 +839,9 @@ class WolfpackProgram(Program):
         tty.paragraph(f"{count[len(game.boats)]} WAITING. WEATHER: {weather}")
         if first:
             tty.paragraph("FIRE AT A SQUARE, A1 TO H8. ASDIC CONTACT MEANS A U-BOAT IS IN A "
-                          "SQUARE NEXT TO YOUR SHOT. M PRINTS YOUR SHOTS. A BLANK LINE GIVES UP.")
+                          "SQUARE NEXT TO YOUR SHOT. STOPPING FOR SURVIVORS COSTS A TURN. EACH CONVOY "
+                          "IS HARDER THAN THE LAST; LOSE ONE AND YOUR COMMAND ENDS. M PRINTS YOUR "
+                          "SHOTS. A BLANK LINE GIVES UP.")
             for line in chart(game):
                 tty.line(line)
         while not game.over:
@@ -796,21 +863,45 @@ class WolfpackProgram(Program):
             if square in game.fired:
                 tty.line(f"ALREADY FIRED AT {square_name(square)}.")
                 continue
-            for event in game.fire(square):
+            events = deque(game.fire(square))
+            while events:
+                event = events.popleft()
                 if event.kind == "periscope":
                     tty.ring("attention")
                 elif event.kind == "torpedo":
                     tty.ring("alarm")
                 tty.paragraph(wording(event, game))
+                if event.kind == "torpedo" and needs_rescue(event.ship):
+                    stop = self.ask_rescue(tty, timeout)
+                    if stop is None:
+                        tty.line(IDLE_MESSAGE)
+                        return False
+                    ship, before = event.ship, event.ship.dead
+                    if stop:
+                        events.extend(game.stand_by(ship))   # a turn, and what it brings
+                    else:
+                        game.steam_on(ship)
+                    tty.paragraph(rescue_line(ship, before - ship.dead))
         self.record(session, game)
         session.next_sailing(convoy)
         self.ending(tty, session, game)
         return True
 
     @staticmethod
+    def ask_rescue(tty: Teletype, timeout: int) -> bool | None:
+        """Y stops for survivors, N steams on; None: walked away."""
+        while True:
+            answer = tty.read_line("STOP FOR SURVIVORS? Y OR N: ", timeout=timeout)
+            if answer is None:
+                return None
+            if answer.strip()[:1] in ("Y", "N"):
+                return answer.strip()[0] == "Y"
+
+    @staticmethod
     def record(session: Session, game: Game) -> None:
         session.losses += game.losses
         session.signals.append(game.signal())
+        session.lost = game.over and not game.ships_left()
         session.names_used |= {s.name for s in game.ships if s.sunk}
         if game.over and game.ships_left():   # the convoy got in: her ships may sail again
             session.got_in += 1

@@ -489,10 +489,15 @@ D5 HIT. U-BOAT DAMAGED.
   the shot, corners included. In a gale, heavy seas make ASDIC miss about
   half the contacts, so a plain MISS proves less.
 - Each U-boat has a hidden clock. When it runs out, the U-boat torpedoes a
-  ship (the bell rings twice, `[bell] alarm`), the machine says how many of
-  her people are lost, and the U-boat dives and slips away to a new hiding
-  place: what was learned about it is lost. A turn before, a lookout sights
-  its periscope and the bell rings once. A hit puts a U-boat off its attack.
+  ship (the bell rings twice, `[bell] alarm`) and dives and slips away to a
+  new hiding place: what was learned about it is lost. A turn before, a
+  lookout sights its periscope and the bell rings once. A hit puts a U-boat
+  off its attack.
+- When a ship goes down with men in the water, the machine asks `STOP FOR
+  SURVIVORS? Y OR N`. Stopping picks up most of those who would otherwise
+  die, but a turn passes without a shot while the U-boats' clocks run on.
+  Steaming on costs nothing now, and the record says so: NO ATTEMPT WAS
+  MADE TO PICK UP SURVIVORS.
 - `M` (or `?`) prints the shots so far: X a hit, O an ASDIC contact, - a
   miss. A blank line gives up.
 - Keys are forgiven: on a Teletype keyboard Q W E R T Y U I are the figures
@@ -518,9 +523,17 @@ convoy HEAVY LOSSES. A ship that is sunk is never seen again in the
 session; one that arrives may sail again from where it arrived ("IN WITH
 HX 212 LAST TIME"). The ship names are made up.
 
+**Continuing.** After each convoy the machine asks `CONTINUE? Y OR N`. Each
+convoy is harder than the last: the U-boats' clocks run a turn shorter
+every second convoy (four turns at most), and from the seventh convoy a
+third U-boat waits. A convoy that loses all three ships ends the session:
+THE ADMIRALTY RELIEVES YOU OF COMMAND, and the record prints. Played with
+care, that comes after about eight convoys.
+
 **The record.** After each game the result and one line of losses so far
 (`SO FAR: 2 SHIPS LOST, 57 LIVES. 3 U-BOATS SUNK, 132 LIVES.`). When the
-visitor answers N to PLAY AGAIN, or the war ends, the record prints once,
+visitor answers N to CONTINUE, a convoy is lost, or the war ends, the
+record prints once,
 between tear lines, to take home: a signal to the Admiralty for each
 convoy, then the ships lost the way the official loss lists (*British
 Vessels Lost at Sea 1939-45*) wrote them, then the U-boats sunk, a line
@@ -540,7 +553,8 @@ NOV  9 1942  CONVOY ON 144 ARRIVED NEW YORK, 3 OF 3 SHIPS. U-BOATS SUNK
 SHIPS LOST THIS SESSION
 OCT 14 1942  STEAM MERCHANT ARDMORE (5,412T), CONVOY HX 212, SUNK BY
              U-BOAT, NORTH ATLANTIC. CARGO WHEAT. COMPLEMENT 47 (31 DEAD
-             AND 16 SURVIVORS).
+             AND 16 SURVIVORS). NO ATTEMPT WAS MADE TO PICK UP
+             SURVIVORS.
 
 U-BOATS SUNK THIS SESSION
 OCT 23 1942  U-BOAT, TYPE VIIC, CONVOY HX 212. 42 DEAD, 6 SURVIVORS.
@@ -563,8 +577,8 @@ running line.
 
 **Balance.** `u_boats` is 1 (easier), 2 (the default) or 3 (a whole
 wolfpack). The clocks were tuned by playing thousands of games with a bot
-that shoots like a visitor: with two U-boats, about four games in five end
-with two or three ships saved. `turns` sets the turns to port for every
+that shoots like a visitor: with two U-boats, about four first convoys in
+five end with two or three ships saved. `turns` sets the turns to port for every
 convoy (0, the default: by its speed).
 
 ## Make the front page

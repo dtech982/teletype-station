@@ -13,7 +13,8 @@ from ttystation.programs import wolfpack
 from ttystation.programs.wolfpack import (HIT_DELAY, RELOAD, ROUTES, SIZE, Boat, Convoy, Event,
                                           Game, Loss, Session, Ship, WolfpackProgram, chart,
                                           loss_entry, neighbors, next_convoy, reader, roll,
-                                          ship_line, torpedo_line, wording)
+                                          needs_rescue, rescue_line, ship_line, totals,
+                                          torpedo_line, wording)
 from ttystation.terminal import Teletype
 
 from .test_core import KeyboardLink
@@ -259,14 +260,90 @@ class RecordTests(unittest.TestCase):
                                           "47 ABOARD. IN WITH ON 139 LAST TIME.")
 
     def test_torpedo_lines(self):
-        ship = Ship("AVALON STAR", "troopship", 15000, 2350, "TROOPS", dead=412)
+        ship = Ship("AVALON STAR", "troopship", 15000, 2350, "TROOPS", sunk=True, dead=412)
         self.assertEqual(torpedo_line(ship),
-                         "TORPEDO. AVALON STAR IS SINKING WITH 2,350 ABOARD. 412 OF 2,350 ARE LOST.")
-        ship = Ship("ARDMORE", "merchant", 5412, 47, "IN BALLAST", dead=47)
+                         "TORPEDO. AVALON STAR IS SINKING WITH 2,350 ABOARD. MEN IN THE WATER.")
+        self.assertTrue(needs_rescue(ship))
+        ship = Ship("ARDMORE", "merchant", 5412, 47, "IN BALLAST", sunk=True, dead=47)
         self.assertEqual(torpedo_line(ship), "TORPEDO. ARDMORE GOES DOWN. LOST WITH ALL HANDS, 47 MEN.")
-        ship = Ship("ARDMORE", "merchant", 5412, 47, "WHEAT", dead=0)
-        self.assertEqual(torpedo_line(ship),
-                         "TORPEDO. ARDMORE GOES DOWN WITH HER WHEAT. ALL 47 ARE PICKED UP.")
+        self.assertFalse(needs_rescue(ship))                    # no one to stop for
+        ship = Ship("ARDMORE", "merchant", 5412, 47, "WHEAT", sunk=True, dead=12)
+        self.assertEqual(torpedo_line(ship), "TORPEDO. ARDMORE GOES DOWN WITH HER WHEAT. MEN IN THE WATER.")
+
+    def test_rescue_lines(self):
+        ship = Ship("ARDMORE", "merchant", 5412, 47, "WHEAT", sunk=True, dead=31, rescued=False)
+        self.assertEqual(rescue_line(ship, 0), "THE ESCORT STEAMS ON. 31 OF 47 ARE LOST.")
+        ship.rescued, ship.dead = True, 1
+        self.assertEqual(rescue_line(ship, 30), "THE ESCORT STOPS AND PICKS UP 30. 1 OF 47 IS LOST.")
+        ship.dead = 0
+        self.assertEqual(rescue_line(ship, 31), "THE ESCORT STOPS AND PICKS UP 31. ALL 47 ARE SAVED.")
+
+    def test_one_survivor_one_life(self):
+        day = date(1942, 10, 14)
+        ship = Ship("ARDMORE", "merchant", 5412, 47, "WHEAT", sunk=True, dead=46, rescued=True)
+        entry = loss_entry(Loss(day, "HX 212", ship=ship))
+        self.assertIn("COMPLEMENT 47 (46 DEAD AND 1 SURVIVOR). SURVIVORS PICKED UP BY THE ESCORT.",
+                      entry)
+        ship.rescued = False
+        self.assertTrue(loss_entry(Loss(day, "HX 212", ship=ship)).endswith(
+            "NO ATTEMPT WAS MADE TO PICK UP SURVIVORS."))
+        boat = Boat((0, 1), 0, crew=48, dead=47)
+        self.assertTrue(loss_entry(Loss(day, "HX 212", u_boat=boat)).endswith("47 DEAD, 1 SURVIVOR."))
+        one = Ship("SILVER FERN", "tanker", 8102, 48, "FUEL OIL", sunk=True, dead=1)
+        self.assertIn("1 SHIP LOST, 1 LIFE. 1 U-BOAT SUNK, 47 LIVES.",
+                      totals([Loss(day, "HX 212", ship=one), Loss(day, "HX 212", u_boat=boat)]))
+
+
+class RescueTests(unittest.TestCase):
+    def test_standing_by_saves_lives_and_costs_a_turn(self):
+        game = game_with(("A1", "B1"), ("D5", "D6"))
+        ship = game.ships[0]
+        game.sink(ship)
+        ship.dead = 40
+        clocks, turns = [b.clock for b in game.boats], game.turns_left
+        self.assertTrue(needs_rescue(ship))
+        game.stand_by(ship)
+        self.assertTrue(ship.rescued)
+        self.assertLess(ship.dead, 40)
+        self.assertGreater(ship.dead, 0)
+        self.assertEqual(game.turns_left, turns - 1)
+        self.assertEqual([b.clock for b in game.boats], [c - 1 for c in clocks])
+        self.assertEqual(len(game.fired), 0)                    # no shot
+        self.assertFalse(needs_rescue(ship))
+
+    def test_steaming_on(self):
+        game = game_with(("A1", "B1"))
+        ship = game.ships[1]
+        game.sink(ship)
+        dead, turns = ship.dead, game.turns_left
+        game.steam_on(ship)
+        self.assertIs(ship.rescued, False)
+        self.assertEqual((ship.dead, game.turns_left), (dead, turns))
+
+
+class EscalationTests(unittest.TestCase):
+    def game(self, level, u_boats=2, arctic=False):
+        convoy = fixed_convoy()
+        if arctic:
+            convoy.route = next(r for r in ROUTES if r.arctic)
+        return RealGame(random.Random(1), u_boats, convoy, gale=False, level=level)
+
+    def test_each_convoy_harder(self):
+        self.assertEqual([b.clock for b in self.game(0).boats], [12, 15])
+        self.assertEqual([b.clock for b in self.game(1).boats], [12, 15])
+        self.assertEqual([b.clock for b in self.game(2).boats], [11, 14])
+        self.assertEqual([b.clock for b in self.game(5).boats], [10, 13])
+        self.assertEqual([b.clock for b in self.game(6).boats], [9, 12, 15])   # a third U-boat
+        self.assertEqual([b.clock for b in self.game(20).boats], [8, 11, 14])  # and no faster
+        self.assertEqual(len(self.game(20, u_boats=3).boats), 3)
+        self.assertEqual(len(self.game(6, arctic=True).boats), 3)
+
+    def test_a_careful_player_lasts_a_while(self):
+        lost = [sum(bot_game(seed, 0.1, level=level) == 0 for seed in range(200)) / 200
+                for level in (0, 3, 7)]
+        self.assertLess(lost[0], 0.02)
+        self.assertLess(lost[1], 0.08)
+        self.assertGreater(lost[2], 0.15)            # sooner or later, a convoy is lost
 
 
 class SessionTests(unittest.TestCase):
@@ -337,14 +414,15 @@ class SessionTests(unittest.TestCase):
 
 
 class ProgramTests(unittest.TestCase):
-    def play(self, typed, boats=(("A1", "B1"), ("D5", "D6")), width=72, start=None, **settings):
+    def play(self, typed, boats=(("A1", "B1"), ("D5", "D6")), width=72, start=None,
+             clocks=(12, 15, 18), **settings):
         config = copy.deepcopy(DEFAULTS)
         config["wolfpack"].update(idle_timeout=1, **settings)
         link = KeyboardLink(typed)
         self.games = []
 
-        def fixed(rng, u_boats, convoy, gale=None, turns=0):
-            game = game_with(*boats[:u_boats], turns=turns or 20)
+        def fixed(rng, u_boats, convoy, gale=None, turns=0, level=0):
+            game = game_with(*boats[:u_boats], clocks=clocks, turns=turns or 20)
             self.games.append(game)
             return game
 
@@ -376,7 +454,7 @@ class ProgramTests(unittest.TestCase):
         self.assertIn("THE LAST U-BOAT IS SUNK.", out)
         self.assertIn("SO FAR: 0 SHIPS LOST, 0 LIVES. 2 U-BOATS SUNK,", " ".join(out.split()))
         self.assertIn("CONVOY INTACT. COMMENDATION.", out)
-        games, record = out.split("PLAY AGAIN?")                  # N: the record, to take home
+        games, record = out.split("CONTINUE?")                  # N: the record, to take home
         self.assertNotIn("TEAR HERE", games)                      # nothing torn off between
         self.assertIn("RECORD OF THE ESCORT", record)
         self.assertIn("OCT 12 1942 TO OCT 26 1942, 1 CONVOY", record)
@@ -393,7 +471,7 @@ class ProgramTests(unittest.TestCase):
         moves = ["A1", "B1", "D5", "D6"]
         out = self.play(moves + ["Y"] + moves + ["N"])
         self.assertEqual(out.count("FIRE AT A SQUARE, A1 TO H8"), 1)       # first game only
-        games, record = out.rsplit("PLAY AGAIN?", 1)
+        games, record = out.rsplit("CONTINUE?", 1)
         self.assertNotIn("U-BOAT, TYPE", games)                            # only a line between
         self.assertIn("SO FAR: 0 SHIPS LOST, 0 LIVES. 4 U-BOATS SUNK,", " ".join(games.split()))
         self.assertEqual(record.count("U-BOAT, TYPE"), 4)                  # both games' kills
@@ -406,12 +484,18 @@ class ProgramTests(unittest.TestCase):
         self.assertNotIn("RECORD OF THE ESCORT", out)
 
     def test_printable_and_within_the_paper(self):
-        shots = ["C3", "C2", "M", "H8", "H7", "H6", "H5", "H4", "H3", "H2", "H1", "G1", "G2", "G3",
-                 "B6", "A6", "A5", "A4", "A3", "F8", "E8", "N"]
+        shots = ["C3", "C2", "M", "H8", "H7", "H6", "H5", "H4", "H3", "H2", "H1", "G1", "G2",
+                 "MAYBE", "Y", "G3", "B6", "N", "A6", "A5", "A4", "A3", "F8", "E8", "N"]
         for width in (72, 40):
             out = self.play(shots, width=width)
             self.assertIn("TORPEDO.", out)
-            self.assertIn("SHIPS LOST THIS SESSION", out.split("PLAY AGAIN?")[1])
+            flat = " ".join(out.split())
+            self.assertIn("THE ESCORT STOPS AND PICKS UP", flat)          # Y, after asking twice
+            self.assertEqual(out.count("STOP FOR SURVIVORS?"), 3)
+            self.assertIn("THE ESCORT STEAMS ON.", flat)                  # N
+            self.assertIn("SURVIVORS PICKED UP BY THE ESCORT.", flat)     # and the record says so
+            self.assertIn("NO ATTEMPT WAS MADE TO PICK UP SURVIVORS.", flat)
+            self.assertIn("SHIPS LOST THIS SESSION", out.split("CONTINUE?")[1])
             self.assertIn("THEY HAVE NO GRAVE BUT THE SEA.", out)
             self.assertTrue(set(out) <= CHARSET | {"\a"})
             self.assertLessEqual(max(len(line) for line in out.split("\n")), width)
@@ -436,10 +520,10 @@ class ProgramTests(unittest.TestCase):
 
     def test_report_or_roll_alone(self):
         moves = ["A1", "B1", "D5", "D6", "N"]
-        record = self.play(moves, report=False).split("PLAY AGAIN?")[1]
+        record = self.play(moves, report=False).split("CONTINUE?")[1]
         self.assertNotIn("SIGNALS TO ADMIRALTY", record)
         self.assertIn("U-BOATS SUNK THIS SESSION", record)
-        record = self.play(moves, roll=False).split("PLAY AGAIN?")[1]
+        record = self.play(moves, roll=False).split("CONTINUE?")[1]
         self.assertIn("SIGNALS TO ADMIRALTY", record)
         self.assertNotIn("U-BOATS SUNK THIS SESSION", record)
 
@@ -450,17 +534,29 @@ class ProgramTests(unittest.TestCase):
         self.assertNotIn("RECORD OF THE ESCORT", out)
         self.assertIn("CONVOY INTACT. COMMENDATION.", out)
 
+    def test_a_lost_convoy_ends_the_session(self):
+        shots = [f"{c}{r}" for c in "CEGH" for r in range(1, 9)]
+        out = self.play([x for shot in shots for x in (shot, "N")], clocks=(1, 2))
+        self.assertIn("THE CONVOY IS LOST.", out)
+        self.assertIn("CONVOY LOST.", out)
+        self.assertIn("THE ADMIRALTY RELIEVES YOU OF COMMAND.", out)
+        self.assertNotIn("CONTINUE?", out)
+        record = " ".join(out.split("RELIEVES YOU OF COMMAND.")[1].split())
+        self.assertIn("CONVOY HX 212 LOST.", record)
+        self.assertEqual(record.count("SUNK BY U-BOAT"), 3)
+
     def test_the_war_ends(self):
         out = self.play(["A1", "B1", "D5", "D6"], start=date(1945, 4, 25))   # back in May 9 at the earliest, next sailing May 12
         self.assertIn("MAY 8 1945. THE WAR IN EUROPE IS OVER.", " ".join(out.split()))
-        self.assertNotIn("PLAY AGAIN?", out)
+        self.assertNotIn("CONTINUE?", out)
         self.assertIn("RECORD OF THE ESCORT", out)
 
 
-def bot_game(seed, sloppy, u_boats=2):
+def bot_game(seed, sloppy, u_boats=2, level=0):
     """A game played by a bot that uses every hint; sloppy: how often it
-    fires at random instead, as a new visitor might."""
-    game = Game(random.Random(seed), u_boats)
+    fires at random instead, as a new visitor might. It never stops for
+    survivors."""
+    game = Game(random.Random(seed), u_boats, level=level)
     rng = random.Random(seed + 99991)
     cleared, contacts, hits, row = set(), [], [], None
     while not game.over:
@@ -491,6 +587,8 @@ def bot_game(seed, sloppy, u_boats=2):
                 row = event.row
             elif event.kind == "away":
                 cleared, contacts, hits = set(), [], []
+            elif event.kind == "torpedo" and needs_rescue(event.ship):
+                game.steam_on(event.ship)
     return len(game.ships_left())
 
 
