@@ -13,7 +13,7 @@ from ttystation.programs import wolfpack
 from ttystation.programs.wolfpack import (HIT_DELAY, RELOAD, ROUTES, SIZE, Boat, Convoy, Event,
                                           Game, Loss, Session, Ship, WolfpackProgram, chart,
                                           loss_entry, neighbors, next_convoy, reader, roll,
-                                          torpedo_line, wording)
+                                          ship_line, torpedo_line, wording)
 from ttystation.terminal import Teletype
 
 from .test_core import KeyboardLink
@@ -251,6 +251,13 @@ class RecordTests(unittest.TestCase):
         only_boats = [entry for _, entry in roll([Loss(date(1942, 10, 15), "HX 212", u_boat=boat)])]
         self.assertNotIn("THEY HAVE NO GRAVE BUT THE SEA.", only_boats)
 
+    def test_ship_lines(self):
+        ship = Ship("AVALON STAR", "troopship", 15000, 2350, "TROOPS")
+        self.assertEqual(ship_line(ship), "AVALON STAR, TROOPSHIP, 15,000 TONS: 2,350 TROOPS AND CREW.")
+        ship = Ship("ARDMORE", "merchant", 5412, 47, "IN BALLAST", came_with="ON 139")
+        self.assertEqual(ship_line(ship), "ARDMORE, STEAM MERCHANT, 5,412 TONS: IN BALLAST. "
+                                          "47 ABOARD. IN WITH ON 139 LAST TIME.")
+
     def test_torpedo_lines(self):
         ship = Ship("AVALON STAR", "troopship", 15000, 2350, "TROOPS", dead=412)
         self.assertEqual(torpedo_line(ship),
@@ -357,7 +364,7 @@ class ProgramTests(unittest.TestCase):
         out = self.play(["C3", "M", "C3", "ZZ", "AQ", "?1", "5D", "D6", "N"])
         flat = " ".join(out.split())
         self.assertIn("WOLFPACK. OCT 12 1942. CONVOY HX 212, NEW YORK TO LIVERPOOL AT 9 KNOTS", flat)
-        self.assertIn("ARDMORE, STEAM MERCHANT, 5,412 TONS: WHEAT.", flat)
+        self.assertIn("ARDMORE, STEAM MERCHANT, 5,412 TONS: WHEAT. 47 ABOARD.", flat)
         self.assertIn("TWO U-BOATS ARE WAITING. WEATHER: FAIR.", flat)
         self.assertIn("C3 MISS.", out)
         self.assertIn("3 . . - . . . . .", out)                 # the chart, on M

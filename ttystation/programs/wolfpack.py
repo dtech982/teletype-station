@@ -586,9 +586,13 @@ def chart(game: Game) -> list[str]:
 
 
 def ship_line(ship: Ship) -> str:
-    cargo = "TROOPS AND CREW" if ship.kind == "troopship" else ship.cargo
+    """A ship as the convoy sails: what she carries, and how many aboard."""
+    if ship.kind == "troopship":
+        aboard = f"{ship.complement:,} TROOPS AND CREW."
+    else:
+        aboard = f"{ship.cargo}. {ship.complement:,} ABOARD."
     back = f" IN WITH {ship.came_with} LAST TIME." if ship.came_with else ""
-    return f"{ship.name}, {ship.description}, {ship.tons:,} TONS: {cargo}.{back}"
+    return f"{ship.name}, {ship.description}, {ship.tons:,} TONS: {aboard}{back}"
 
 
 def torpedo_line(ship: Ship) -> str:
